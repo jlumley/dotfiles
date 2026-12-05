@@ -29,7 +29,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `tmux` | `~/.tmux.conf` and tpm, only if missing |
-| `bin` | scripts linked into `~/.local/bin`: `dots` |
+| `bin` | scripts linked into `~/.local/bin`: `dots`, `herdr-todos` |
 
 ### Not installed by `./install`
 
@@ -54,6 +54,11 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - **herdr's agent sidebar.** omp rows show `$task`, reported by
   `omp/herdr-omp-task.ts`: the omp session name without its emoji. Other agents show their
   terminal title.
+- **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
+  instead of workspaces. herdr runs `bin/herdr-todos` every 10s from a tab bar command
+  entry; it reports `t ls` items as `$todo_title`/`$todo1..15` tokens on workspace 1, and
+  `[ui.sidebar.spaces]` renders them. `prefix+t` opens `t` in a popup and refreshes on
+  close. Needs `t` at `~/.local/bin/t` (from the brain bank); without it the panel is empty.
 
 ## dots
 

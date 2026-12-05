@@ -44,10 +44,25 @@ resize_pane_down = "ctrl+alt+j"
 resize_pane_up = "ctrl+alt+k"
 resize_pane_right = "ctrl+alt+l"
 
+# prefix+t: the t to-do TUI in a popup; refreshes the TODO panel when it closes.
+[[keys.command]]
+key = "prefix+t"
+type = "popup"
+command = "\"$HOME/.local/bin/t\"; \"$HOME/.local/bin/herdr-todos\""
+description = "to-dos (t)"
+width = "80%"
+height = "80%"
+
 [ui]
 sidebar_width = 34                # default 26; room for agent titles
 agent_panel_sort = "priority"     # agents that need you come first
 status_indicators = "symbols"     # blocked/working/done/idle differ by shape, not just colour
+
+# herdr has no timer for scripts, so a tab bar command entry refreshes the TODO panel
+# every 10s. herdr-todos prints nothing, so nothing shows in the tab bar.
+tab_bar_right = [
+  { type = "command", command = "\"$HOME/.local/bin/herdr-todos\"", interval_seconds = 10, timeout_seconds = 5 },
+]
 
 # Agent rows show what each agent is doing (its terminal title) instead of
 # workspace/tab, which only repeated the tab bar.
@@ -63,6 +78,17 @@ rows = [
 omp = [
   ["state_icon", "$task"],
   [{ token = "agent", dim = true }, { token = "state_text", dim = true }],
+]
+
+# The Spaces panel can't be hidden in herdr 0.9.5, so it shows open to-dos instead of
+# workspaces: herdr-todos (dotfiles bin/) reports `t ls` items as tokens on workspace 1.
+# Rows without a value disappear, so the list is as long as the open items (max 15).
+[ui.sidebar.spaces]
+rows = [
+  [{ token = "$todo_title", bold = true }],
+  ["$todo1"], ["$todo2"], ["$todo3"], ["$todo4"], ["$todo5"],
+  ["$todo6"], ["$todo7"], ["$todo8"], ["$todo9"], ["$todo10"],
+  ["$todo11"], ["$todo12"], ["$todo13"], ["$todo14"], ["$todo15"],
 ]
 
 # Desktop notifications go through kitty to the OS notification centre.
