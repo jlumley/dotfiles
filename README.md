@@ -4,31 +4,10 @@ My personal Neovim configuration, based on [kickstart.nvim](https://github.com/n
 
 ## Setup
 
-Run the install script for your OS. Each one installs/updates Neovim to the
-latest stable release, installs the required dependencies, and clones (or
-updates) this config into `~/.config/nvim`.
-
-**macOS** (requires [Homebrew](https://brew.sh)):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/jlumley/nvim/main/install/install-macos.sh | bash
-```
-
-**Debian/Ubuntu:**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/jlumley/nvim/main/install/install-debian.sh | bash
-```
-
-Or, if you already have this repo cloned:
-
-```sh
-./install/install-macos.sh    # or
-./install/install-debian.sh
-```
-
-If a config already exists at `~/.config/nvim`, the script will prompt to
-pull the latest changes (if it's this repo) or overwrite it.
+This config lives in [jlumley/dotfiles](https://github.com/jlumley/dotfiles) under
+`nvim/nvim`. From a dotfiles checkout, `bash nvim/install` links it to `~/.config/nvim`
+and, when Neovim is missing, installs the latest stable release and its dependencies
+(`bash nvim/install --update` reinstalls Neovim). The dotfiles `./install` runs it too.
 
 ## Requirements
 
@@ -37,7 +16,7 @@ pull the latest changes (if it's this repo) or overwrite it.
 - A clipboard tool (xclip/xsel on Linux)
 - A [Nerd Font](https://www.nerdfonts.com/) (optional, for icons - set `vim.g.have_nerd_font` in `init.lua`)
 
-The install scripts handle these automatically.
+`nvim/install` installs git, make and ripgrep (plus unzip and gcc on Debian) along with Neovim.
 
 ## Usage
 
