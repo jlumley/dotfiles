@@ -1,6 +1,6 @@
 #!/bin/bash
-# Insall vim configs
-# Install package manager
+# Install tmux config and tpm (tmux plugin manager), only if missing.
+# Run from the repo root, as ../install does.
 
 
 if [ ! -d ~/.tmux/plugins/tpm ]; then 

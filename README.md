@@ -1,29 +1,58 @@
 # dotfiles
-A place to store all configs
 
-Each folder holds one tool's config and an `install` script that symlinks it into `$HOME`,
-so edits to the live files show up here as git changes. Existing regular files are moved
-aside to `<file>.pre-dotfiles` first.
+My shell, terminal and editor setup for macOS and Debian: zsh with Starship, kitty running
+herdr (a terminal workspace manager for coding agents), and Neovim. Everything uses the
+[Everforest](https://github.com/sainnhe/everforest) dark colour scheme.
+
+## Install
+
+```sh
+git clone git@github.com:jlumley/dotfiles.git ~/dotfiles
+cd ~/dotfiles
+./install            # every folder that has an install script
+bash herdr/install   # or one tool
+```
+
+Each folder holds one tool's config and an `install` script, run from the repo root, that
+symlinks the config into `$HOME`. Because the live files are symlinks, edits to them (by
+hand, or by a tool such as herdr's settings screen) show up here as git changes. An
+existing regular file is moved aside to `<file>.pre-dotfiles` before it is replaced.
 
 | Folder | Installs |
 |---|---|
 | `zsh` | `~/.zshrc`, `~/.zprofile`, `~/.zshenv` |
 | `bash` | `~/.bashrc` |
-| `starship` | `~/.config/starship.toml` (default prompt in Everforest colours) |
-| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf` (kitty only launches herdr) |
+| `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
+| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
 | `herdr` | `~/.config/herdr/config.toml` |
-| `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts` (omp session names in herdr's sidebar) |
-| `nvim` | `~/.config/nvim` → `nvim/nvim` (Neovim config, merged from jlumley/nvim with its history); installs the latest stable Neovim when it is missing, `bash nvim/install --update` reinstalls it |
+| `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar |
+| `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `tmux` | `~/.tmux.conf` and tpm, only if missing |
 | `bin` | scripts linked into `~/.local/bin`: `dots` |
 
-Install everything from the repo root:
+### Not installed by `./install`
 
-```sh
-./install
-```
+- [Homebrew](https://brew.sh) on macOS (`.zprofile` loads it; `nvim/install` uses it to install Neovim).
+- [Oh My Zsh](https://ohmyz.sh) with the `zsh-autosuggestions`, `zsh-syntax-highlighting`
+  and `zsh-completions` plugins, and [Starship](https://starship.rs).
+- [kitty](https://sw.kovidgoyal.net/kitty/), [herdr](https://herdr.dev), and the
+  JetBrainsMono Nerd Font that `kitty.conf` asks for.
+- omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
+  `.bashrc` come from Shopify's tec agent.
 
-Or one tool: `bash herdr/install`.
+## How the pieces fit
+
+- **kitty → herdr.** Every kitty window runs herdr (`shell` in `kitty.conf`); kitty keeps
+  only terminal-level shortcuts. Tabs, splits, scrollback and notifications live in herdr.
+- **kitty shortcuts type herdr's prefix.** `cmd+1..9` (tab N), `ctrl+1..9` (workspace N),
+  `cmd+t` (new tab) and `cmd+w` (close tab) send `ctrl+b` followed by a key. If you change
+  `keys.prefix` in `herdr/config.toml`, update those `send_text` lines in `kitty.conf` too.
+- **`ctrl+h/j/k/l` crosses herdr panes.** Neovim (`nvim/nvim/lua/keymaps.lua`) moves between
+  its splits and, at the edge, asks herdr to focus the next pane; zsh (`.zshrc`) does the
+  same at the prompt. Both only inside herdr (`HERDR_ENV=1`).
+- **herdr's agent sidebar.** omp rows show `$task`, reported by
+  `omp/herdr-omp-task.ts`: the omp session name without its emoji. Other agents show their
+  terminal title.
 
 ## dots
 
@@ -35,3 +64,18 @@ dots commit "message"     # commit everything that changed, then push
 dots push                 # push unpushed commits
 dots pull                 # fast-forward from GitHub (e.g. on another machine)
 ```
+
+## Notes
+
+- **Broken links.** If a tool rewrites one of these files by replacing it rather than
+  editing it, the symlink is lost and changes stop showing up here. The tec agent edits
+  `.zshrc`, `.zprofile` and `.bashrc`; `readlink ~/.zshrc` should print a path in this repo.
+  Re-running that folder's `install` moves the replaced file aside and restores the link.
+- **Not tracked.** `~/.gitconfig`, which holds commit-signing and Shopify credential settings.
+- **Neovim history.** `nvim/nvim` was merged from
+  [jlumley/nvim](https://github.com/jlumley/nvim) (now archived) with `git subtree`, keeping
+  its history. `git log -- nvim/nvim/<file>` stops at the merge commit; for earlier history
+  use the old path, e.g. `git log 995dc0d^2 -- lua/keymaps.lua`.
+- **Adding a tool.** Create a folder with the config and an `install` script following the
+  others (move an existing file aside, then `ln -sf "$PWD/<folder>/<file>" <target>`).
+  `./install` runs every folder that has one.
