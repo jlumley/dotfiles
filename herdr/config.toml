@@ -54,7 +54,8 @@ width = "80%"
 height = "80%"
 
 [ui]
-sidebar_width = 34                # default 26; room for agent titles
+sidebar_width = 48                # default 26; fits the top 10 to-dos (herdr-todos reads this)
+sidebar_max_width = 48            # default 36 would clamp sidebar_width
 agent_panel_sort = "priority"     # agents that need you come first
 status_indicators = "symbols"     # blocked/working/done/idle differ by shape, not just colour
 
