@@ -1,0 +1,8 @@
+#!/bin/bash
+# Install omp extensions. Run from the repo root, as ../install does.
+# herdr-omp-task.ts feeds the $task token used by herdr/config.toml's omp sidebar rows.
+
+target=$HOME/.omp/agent/extensions/herdr-omp-task.ts
+mkdir -p "$(dirname "$target")"
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/omp/herdr-omp-task.ts" "$target"

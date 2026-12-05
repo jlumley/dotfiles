@@ -1,0 +1,9 @@
+#!/bin/bash
+# Install kitty config. Run from the repo root, as ../install does.
+
+mkdir -p "$HOME/.config/kitty"
+for file in kitty.conf everforest.conf; do
+  target=$HOME/.config/kitty/$file
+  [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+  ln -sf "$PWD/kitty/$file" "$target"
+done

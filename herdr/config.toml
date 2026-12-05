@@ -1,0 +1,70 @@
+onboarding = false
+
+# Everforest dark (medium). herdr has no built-in everforest, so every token is
+# overridden on top of gruvbox (closest base). Palette: github.com/sainnhe/everforest
+# panel_bg = "reset" uses kitty's everforest background (#232a2e) so panes match.
+[theme]
+name = "gruvbox"
+auto_switch = false
+
+[theme.custom]
+panel_bg = "reset"
+sidebar_bg = "#1E2326"     # bg_dim (hard), one step darker than the panes
+active_row_bg = "#2D353B"  # bg0
+surface_dim = "#2D353B"    # bg0
+surface0 = "#343F44"       # bg1
+selection_bg = "#3D484D"   # bg2
+surface1 = "#475258"       # bg3
+overlay0 = "#7A8478"       # grey0
+overlay1 = "#859289"       # grey1
+subtext0 = "#9DA9A0"       # grey2
+text = "#D3C6AA"           # fg
+accent = "#A7C080"         # green
+green = "#A7C080"
+yellow = "#DBBC7F"
+red = "#E67E80"
+blue = "#7FBBB3"
+teal = "#83C092"           # aqua
+peach = "#E69875"          # orange
+mauve = "#D699B6"          # purple
+
+# Vim/tmux-style keys. Prefix stays ctrl+b (tmux default).
+# kitty sends these as "ctrl+b <key>": cmd+1..9 -> switch_tab, ctrl+1..9 -> switch_workspace,
+# cmd+t -> new_tab, cmd+w -> close_tab. Changing the prefix breaks those kitty mappings.
+[keys]
+switch_tab = "prefix+1..9"
+switch_workspace = "prefix+shift+1..9"             # kitty maps ctrl+N to "ctrl+b" + shifted N (!@#...)
+new_tab = "prefix+c"                               # kitty maps cmd+t to "ctrl+b c"
+close_tab = "prefix+shift+x"                       # kitty maps cmd+w to "ctrl+b X"
+split_vertical = ["prefix+v", "prefix+|"]          # like vim :vsplit / tmux |
+split_horizontal = ["prefix+s", "prefix+minus"]    # like vim :split / tmux -
+settings = "prefix+comma"                          # default prefix+s is taken by split_horizontal
+resize_pane_left = "ctrl+alt+h"
+resize_pane_down = "ctrl+alt+j"
+resize_pane_up = "ctrl+alt+k"
+resize_pane_right = "ctrl+alt+l"
+
+[ui]
+sidebar_width = 34                # default 26; room for agent titles
+agent_panel_sort = "priority"     # agents that need you come first
+status_indicators = "symbols"     # blocked/working/done/idle differ by shape, not just colour
+
+# Agent rows show what each agent is doing (its terminal title) instead of
+# workspace/tab, which only repeated the tab bar.
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", "terminal_title_stripped"],
+  [{ token = "agent", dim = true }, { token = "state_text", dim = true }],
+]
+
+# omp's terminal title starts with "π <spinner>", so omp rows use $task instead: the
+# session name without its emoji, reported by ~/.omp/agent/extensions/herdr-omp-task.ts.
+[ui.sidebar.agents.rows_by_agent]
+omp = [
+  ["state_icon", "$task"],
+  [{ token = "agent", dim = true }, { token = "state_text", dim = true }],
+]
+
+# Desktop notifications go through kitty to the OS notification centre.
+[ui.toast]
+delivery = "terminal"

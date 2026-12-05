@@ -1,0 +1,8 @@
+#!/bin/bash
+# Install herdr config. Run from the repo root, as ../install does.
+# herdr writes settings changes through the symlink, so they show up here as git changes.
+
+target=$HOME/.config/herdr/config.toml
+mkdir -p "$(dirname "$target")"
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/herdr/config.toml" "$target"
