@@ -1,11 +1,8 @@
 #!/bin/bash
-# Insall vim configs
-# Install package manager
-if [ ! -d ~/.local/share/nvim/site/pack/packer/start/packer.nvim ]; then 
-    git clone --depth 1 https://github.com/wbthomason/packer.nvim \
-        ~/.local/share/nvim/site/pack/packer/start/packer.nvim
-fi
+# Neovim config lives in its own repo (github.com/jlumley/nvim), checked out at
+# ~/.config/nvim. Clone it only when nothing is there; never touch an existing config.
+# lazy.nvim bootstraps itself on first launch.
 
-if [ ! -e ~/.config/nvim ]; then 
-    ln -sf $PWD/nvim/nvim $HOME/.config/nvim
+if [ ! -e "$HOME/.config/nvim" ]; then
+  git clone https://github.com/jlumley/nvim "$HOME/.config/nvim"
 fi

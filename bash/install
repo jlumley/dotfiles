@@ -1,3 +1,6 @@
-# Install bash configs
-#
-ln -sf $PWD/bash/bashrc.symlink $HOME/.bashrc
+#!/bin/bash
+# Install bash config. Run from the repo root, as ../install does.
+
+target=$HOME/.bashrc
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/bash/bashrc.symlink" "$target"

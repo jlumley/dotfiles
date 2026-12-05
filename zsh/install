@@ -1,3 +1,6 @@
-# Install zsh configs
-#
-ln -sf $PWD/zsh/zshrc.symlink $HOME/.zshrc
+#!/bin/bash
+# Install zsh config. Run from the repo root, as ../install does.
+
+target=$HOME/.zshrc
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/zsh/zshrc.symlink" "$target"

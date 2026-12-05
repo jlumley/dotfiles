@@ -1,7 +1,3 @@
-
-# aliases
-alias vim="nvim"
-
-# Add RVM to PATH for scripting. Make sure this is the last PATH variable change.
-export PATH="$PATH:$HOME/.rvm/bin"
+# Added by tec agent
+[[ -x /Users/jeremy.lumley/.local/state/tec/profiles/base/current/global/init ]] && [[ $- == *i* ]] && eval "$(/Users/jeremy.lumley/.local/state/tec/profiles/base/current/global/init bash)"
 . "$HOME/.cargo/env"
