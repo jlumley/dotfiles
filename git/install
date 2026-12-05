@@ -1,0 +1,13 @@
+#!/bin/bash
+# Install git config (~/.config/git/config and the global ignore file). Run from the repo
+# root, as ../install does. ~/.gitconfig is left alone; see git/config.
+
+mkdir -p "$HOME/.config/git"
+for file in config ignore; do
+  target=$HOME/.config/git/$file
+  [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+  ln -sf "$PWD/git/$file" "$target"
+done
+
+# Commit to this repo with the personal email even where ~/.gitconfig sets a work one.
+git -C "$PWD" config user.email "$(git config --file "$PWD/git/config" user.email)"

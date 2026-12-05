@@ -1,0 +1,16 @@
+# Personal git config, linked to ~/.config/git/config (git's XDG global config).
+# ~/.gitconfig stays machine-local and untracked: Shopify's dev tool manages it (commit
+# signing, credentials) and, through ~/.config/dev/gitconfig.identity, sets the work email
+# for every repo. Git reads it after this file, so it wins where both set the same key:
+# on the Shopify laptop the email below only applies where a repo sets it locally
+# (git/install does that for ~/dotfiles); on machines without dev it applies everywhere.
+
+[user]
+	name = Jeremy Lumley
+	email = jeremy.lumley96@gmail.com
+
+[core]
+	editor = nvim
+
+[init]
+	defaultBranch = main

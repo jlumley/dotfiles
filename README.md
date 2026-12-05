@@ -22,6 +22,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 |---|---|
 | `zsh` | `~/.zshrc`, `~/.zprofile`, `~/.zshenv` |
 | `bash` | `~/.bashrc` |
+| `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
 | `herdr` | `~/.config/herdr/config.toml` |
@@ -71,7 +72,10 @@ dots pull                 # fast-forward from GitHub (e.g. on another machine)
   editing it, the symlink is lost and changes stop showing up here. The tec agent edits
   `.zshrc`, `.zprofile` and `.bashrc`; `readlink ~/.zshrc` should print a path in this repo.
   Re-running that folder's `install` moves the replaced file aside and restores the link.
-- **Not tracked.** `~/.gitconfig`, which holds commit-signing and Shopify credential settings.
+- **Not tracked.** `~/.gitconfig` stays machine-local: Shopify's dev tool manages it (commit
+  signing, credentials) and sets the work email for every repo. Git reads it after
+  `~/.config/git/config`, so it wins where both set the same key; `git/install` gives this
+  repo the personal email locally.
 - **Neovim history.** `nvim/nvim` was merged from
   [jlumley/nvim](https://github.com/jlumley/nvim) (now archived) with `git subtree`, keeping
   its history. `git log -- nvim/nvim/<file>` stops at the merge commit; for earlier history
