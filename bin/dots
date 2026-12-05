@@ -1,69 +1,37 @@
 #!/usr/bin/env bash
-# dots: status, commit, push and pull for the dotfiles repo and the nvim config repo.
+# dots: status, commit, push and pull for ~/dotfiles from anywhere.
 set -euo pipefail
 
-repos=("$HOME/dotfiles" "$HOME/.config/nvim")
+repo=$HOME/dotfiles
 
 usage() {
   cat <<'EOF'
-usage: dots [status]          branch, unpushed commits and uncommitted files of each repo
-       dots commit <message>  commit all changes in each changed repo, then push
+usage: dots [status]          branch, unpushed commits and uncommitted files
+       dots commit <message>  commit all changes, then push
        dots push              push unpushed commits
-       dots pull              fast-forward each repo from its remote
+       dots pull              fast-forward from the remote
 EOF
 }
 
-label() {
-  case $1 in
-    "$HOME"/*) echo "~${1#"$HOME"}" ;;
-    *) echo "$1" ;;
-  esac
-}
-
-each_repo() {
-  local repo
-  for repo in "${repos[@]}"; do
-    if [ -d "$repo/.git" ]; then
-      "$@" "$repo"
-    else
-      echo "$(label "$repo"): not a git repo, skipped"
-    fi
-  done
-}
-
-status_repo() {
-  echo "$(label "$1"): $(git -C "$1" status -sb | head -n1 | sed 's/^## //')"
-  git -C "$1" status --porcelain | sed 's/^/    /'
-}
-
-commit_repo() {
-  [ -n "$(git -C "$1" status --porcelain)" ] || return 0
-  git -C "$1" add -A
-  git -C "$1" commit -q -m "$message"
-  echo "$(label "$1"): committed"
-}
-
-push_repo() {
-  [ "$(git -C "$1" rev-list --count '@{upstream}..HEAD')" -gt 0 ] || return 0
-  git -C "$1" push -q
-  echo "$(label "$1"): pushed"
-}
-
-pull_repo() {
-  git -C "$1" pull -q --ff-only
-  echo "$(label "$1"): up to date"
+push() {
+  [ "$(git -C "$repo" rev-list --count '@{upstream}..HEAD')" -gt 0 ] || return 0
+  git -C "$repo" push -q
+  echo "pushed"
 }
 
 case "${1:-status}" in
-  status) each_repo status_repo ;;
+  status) git -C "$repo" status -sb ;;
   commit)
     [ $# -ge 2 ] || { usage >&2; exit 2; }
-    message="${*:2}"
-    each_repo commit_repo
-    each_repo push_repo
+    if [ -n "$(git -C "$repo" status --porcelain)" ]; then
+      git -C "$repo" add -A
+      git -C "$repo" commit -q -m "${*:2}"
+      echo "committed"
+    fi
+    push
     ;;
-  push) each_repo push_repo ;;
-  pull) each_repo pull_repo ;;
+  push) push ;;
+  pull) git -C "$repo" pull -q --ff-only && echo "up to date" ;;
   -h | --help | help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

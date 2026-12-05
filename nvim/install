@@ -1,21 +1,56 @@
 #!/bin/bash
-# Neovim config lives in its own repo (github.com/jlumley/nvim), checked out at
-# ~/.config/nvim. Clone it only when nothing is there; never touch an existing config.
-# When Neovim itself is missing, run that repo's installer (Neovim binary + deps, sudo).
+# Install the Neovim config (nvim/nvim) and, when missing, Neovim itself.
+# Run from the repo root, as ../install does. --update reinstalls Neovim.
 
-config=$HOME/.config/nvim
-[ -e "$config" ] || git clone https://github.com/jlumley/nvim "$config"
+target=$HOME/.config/nvim
+backup=$target.pre-dotfiles
+mkdir -p "$(dirname "$target")"
+if [ -e "$target" ] && [ ! -L "$target" ]; then
+  if [ -e "$backup" ]; then
+    echo "nvim: $target is not a link and $backup already exists; move one aside and re-run" >&2
+    exit 1
+  fi
+  mv "$target" "$backup"
+fi
+ln -sfn "$PWD/nvim/nvim" "$target"
 
-case "$(uname -s)" in
-  Darwin) installer=$config/install/install-macos.sh ;;
-  Linux) installer=$config/install/install-debian.sh ;;
-  *) installer= ;;
+if command -v nvim >/dev/null 2>&1 && [ "${1:-}" != --update ]; then
+  exit 0
+fi
+
+# Latest stable release from GitHub (distro packages lag far behind), into /opt/nvim.
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) asset=nvim-macos-arm64.tar.gz ;;
+  Darwin-x86_64) asset=nvim-macos-x86_64.tar.gz ;;
+  Linux-x86_64) asset=nvim-linux-x86_64.tar.gz ;;
+  Linux-aarch64 | Linux-arm64) asset=nvim-linux-arm64.tar.gz ;;
+  *)
+    echo "nvim: no Neovim release for $(uname -sm); install it manually" >&2
+    exit 1
+    ;;
 esac
 
-if command -v nvim >/dev/null 2>&1; then
-  echo "nvim: $(nvim --version | head -n1) already installed; to update it run ${installer:-the nvim repo installer}"
-elif [ -f "$installer" ]; then
-  bash "$installer"
+set -e
+echo "Installing Neovim dependencies..."
+if [ "$(uname -s)" = Darwin ]; then
+  command -v brew >/dev/null 2>&1 || { echo "nvim: Homebrew is required (https://brew.sh)" >&2; exit 1; }
+  brew install git make ripgrep curl
 else
-  echo "nvim: not installed and no installer for $(uname -s) in $config/install" >&2
+  sudo apt-get update
+  sudo apt-get install -y curl tar git make unzip gcc ripgrep
 fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "Downloading Neovim ($asset)..."
+curl -fLo "$tmp/nvim.tar.gz" "https://github.com/neovim/neovim/releases/download/stable/$asset"
+
+prefix=/opt/nvim
+sudo rm -rf "$prefix"
+sudo mkdir -p "$prefix"
+sudo tar -xzf "$tmp/nvim.tar.gz" -C "$prefix" --strip-components=1
+# Gatekeeper quarantines downloaded binaries on macOS.
+[ "$(uname -s)" = Darwin ] && sudo xattr -dr com.apple.quarantine "$prefix" 2>/dev/null || true
+sudo mkdir -p /usr/local/bin
+sudo ln -sf "$prefix/bin/nvim" /usr/local/bin/nvim
+echo "nvim: $("$prefix/bin/nvim" --version | head -n1)"

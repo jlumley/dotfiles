@@ -12,7 +12,7 @@ aside to `<file>.pre-dotfiles` first.
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf` (kitty only launches herdr) |
 | `herdr` | `~/.config/herdr/config.toml` |
 | `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts` (omp session names in herdr's sidebar) |
-| `nvim` | clones [jlumley/nvim](https://github.com/jlumley/nvim) to `~/.config/nvim` if it is missing (an existing config is never touched), and runs that repo's installer when Neovim itself is missing |
+| `nvim` | `~/.config/nvim` → `nvim/nvim` (Neovim config, merged from jlumley/nvim with its history); installs the latest stable Neovim when it is missing, `bash nvim/install --update` reinstalls it |
 | `tmux` | `~/.tmux.conf` and tpm, only if missing |
 | `bin` | scripts linked into `~/.local/bin`: `dots` |
 
@@ -26,11 +26,11 @@ Or one tool: `bash herdr/install`.
 
 ## dots
 
-`dots` covers both repos: this one and the nvim config at `~/.config/nvim`.
+`dots` runs git for this repo from any directory.
 
 ```sh
-dots                      # branch, unpushed commits and uncommitted files of each repo
-dots commit "message"     # commit everything that changed in each repo, then push
+dots                      # branch, unpushed commits and uncommitted files
+dots commit "message"     # commit everything that changed, then push
 dots push                 # push unpushed commits
-dots pull                 # fast-forward both from GitHub (e.g. on another machine)
+dots pull                 # fast-forward from GitHub (e.g. on another machine)
 ```
