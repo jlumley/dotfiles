@@ -24,8 +24,18 @@ vim.keymap.set('n', '<leader>q', vim.diagnostic.setloclist, { desc = 'Open diagn
 -- Terminal mode keymap
 vim.keymap.set('t', '<Esc><Esc>', '<C-><C-n>', { desc = 'Exit terminal mode' })
 
--- Window navigation keymaps (Ctrl + hjkl)
-vim.keymap.set('n', '<C-h>', '<C-w><C-h>', { desc = 'Move focus to the left window' })
-vim.keymap.set('n', '<C-l>', '<C-w><C-l>', { desc = 'Move focus to the right window' })
-vim.keymap.set('n', '<C-j>', '<C-w><C-j>', { desc = 'Move focus to the lower window' })
-vim.keymap.set('n', '<C-k>', '<C-w><C-k>', { desc = 'Move focus to the upper window' })
+-- Window navigation keymaps (Ctrl + hjkl), herdr-aware like vim-tmux-navigator:
+-- move between Neovim splits; at the edge, ask herdr to focus the neighbouring pane.
+local function navigate(wincmd, direction)
+  return function()
+    local before = vim.fn.winnr()
+    vim.cmd('wincmd ' .. wincmd)
+    if vim.fn.winnr() == before and vim.env.HERDR_ENV == '1' then
+      vim.fn.jobstart({ 'herdr', 'pane', 'focus', '--current', '--direction', direction }, { detach = true })
+    end
+  end
+end
+vim.keymap.set('n', '<C-h>', navigate('h', 'left'), { desc = 'Move focus to the left window or herdr pane' })
+vim.keymap.set('n', '<C-l>', navigate('l', 'right'), { desc = 'Move focus to the right window or herdr pane' })
+vim.keymap.set('n', '<C-j>', navigate('j', 'down'), { desc = 'Move focus to the lower window or herdr pane' })
+vim.keymap.set('n', '<C-k>', navigate('k', 'up'), { desc = 'Move focus to the upper window or herdr pane' })
