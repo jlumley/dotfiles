@@ -1,0 +1,36 @@
+"$schema" = "https://starship.rs/config-schema.json"
+
+# Starship's default prompt in Everforest dark (medium) colours, matching kitty and herdr.
+# The palette overrides the standard colour names, so every module's default style
+# picks up Everforest. The lines below re-point modules whose defaults use 256-colour
+# numbers or hex values instead of names. Palette: github.com/sainnhe/everforest
+palette = "everforest"
+
+c.style = "bold green"
+cpp.style = "bold green"
+perl.style = "bold green"
+raku.style = "bold green"
+package.style = "bold orange"
+mojo.style = "bold orange"
+swift.style = "bold orange"
+haxe.style = "bold orange"
+php.style = "bold purple"
+terraform.style = "bold purple"
+pulumi.style = "bold purple"
+gleam.style = "bold purple"
+quarto.style = "bold blue"
+typst.style = "bold cyan"
+
+[palettes.everforest]
+black = "#7a8478"         # grey0
+red = "#e67e80"
+green = "#a7c080"
+yellow = "#dbbc7f"
+blue = "#7fbbb3"
+purple = "#d699b6"
+cyan = "#83c092"          # aqua
+white = "#d3c6aa"         # fg
+orange = "#e69875"
+bright-yellow = "#dbbc7f"
+bright-cyan = "#83c092"
+bright-blue = "#7fbbb3"

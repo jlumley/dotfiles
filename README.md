@@ -9,6 +9,7 @@ aside to `<file>.pre-dotfiles` first.
 |---|---|
 | `zsh` | `~/.zshrc` |
 | `bash` | `~/.bashrc` |
+| `starship` | `~/.config/starship.toml` (default prompt in Everforest colours) |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf` (kitty only launches herdr) |
 | `herdr` | `~/.config/herdr/config.toml` |
 | `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts` (omp session names in herdr's sidebar) |

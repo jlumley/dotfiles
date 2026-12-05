@@ -1,0 +1,7 @@
+#!/bin/bash
+# Install starship config. Run from the repo root, as ../install does.
+
+target=$HOME/.config/starship.toml
+mkdir -p "$(dirname "$target")"
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/starship/starship.toml" "$target"
