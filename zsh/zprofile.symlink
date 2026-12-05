@@ -1,0 +1,4 @@
+# Added by tec agent
+[[ ! -o interactive ]] && [[ -d /Users/jeremy.lumley/.local/state/tec/toolchain/base_profile/bin ]] && export PATH="/Users/jeremy.lumley/.local/state/tec/toolchain/base_profile/bin:$PATH"
+
+eval "$(/opt/homebrew/bin/brew shellenv zsh)"

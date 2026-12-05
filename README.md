@@ -7,7 +7,7 @@ aside to `<file>.pre-dotfiles` first.
 
 | Folder | Installs |
 |---|---|
-| `zsh` | `~/.zshrc` |
+| `zsh` | `~/.zshrc`, `~/.zprofile`, `~/.zshenv` |
 | `bash` | `~/.bashrc` |
 | `starship` | `~/.config/starship.toml` (default prompt in Everforest colours) |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf` (kitty only launches herdr) |
