@@ -55,10 +55,13 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   `omp/herdr-omp-task.ts`: the omp session name without its emoji. Other agents show their
   terminal title.
 - **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
-  instead of workspaces. herdr runs `bin/herdr-todos` every 10s from a tab bar command
-  entry; it reports `t ls` items as `$todo_title`/`$todo1..15` tokens on workspace 1, and
-  `[ui.sidebar.spaces]` renders them. `prefix+t` opens `t` in a popup and refreshes on
-  close. Needs `t` at `~/.local/bin/t` (from the brain bank); without it the panel is empty.
+  instead of workspaces: an IMPORTANT list and a QUICK list (`t a … q` or `t q <id>`
+  marks a few-minute task), at most 10 items on 16 lines, long ones wrapped, due dates in
+  `t`'s colours. herdr runs `bin/herdr-todos` every 10s from a tab bar command entry; it
+  reads `t json` and reports each line as tokens on workspace 1, which
+  `[ui.sidebar.spaces]` renders. `prefix+t` opens `t` in a popup and refreshes on close.
+  Needs `t` at `~/.local/bin/t` (from the brain bank, with `json` and quick support);
+  without it the panel is empty.
 
 ## dots
 

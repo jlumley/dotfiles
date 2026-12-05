@@ -1,20 +1,32 @@
 #!/usr/bin/env python3
-"""herdr-todos: show the open items from `t ls` in herdr's Spaces panel.
+"""herdr-todos: show open to-dos from `t json` in herdr's Spaces panel.
 
 herdr runs this from a tab_bar_right command entry (herdr/config.toml), which repeats it
-every few seconds. It reports the items as the $todo_title and $todo1..$todo15 tokens on
-workspace 1, and [ui.sidebar.spaces] renders those instead of the workspace list. It
-prints nothing, so the tab bar entry stays empty. Does nothing when `t` is not installed.
+every few seconds. It lays out an IMPORTANT and a QUICK list on up to 16 lines (at most
+10 items, long ones wrapped onto a second line) and reports each line as tokens on
+workspace 1: td_h<n> a section header, td_t<n>/td_b<n> item text (bold for high
+priority), and td_r<n>/td_y<n>/td_g<n> the due date in red (overdue or today), yellow
+(within 7 days) or dim (later), the colours `t ls` uses. [ui.sidebar.spaces] renders the
+16 lines. Prints nothing, so the tab bar entry stays empty. Does nothing without `t`.
 """
+import argparse
+import datetime as dt
 import json
 import os
 import re
 import shutil
 import subprocess
+import unicodedata
 
 SOURCE = "user:todos"
-ROWS = 15  # herdr allows 16 sidebar rows; the title takes one
-TTL_MS = 60_000  # the panel empties a minute after the last refresh if this stops running
+PREFIX = "td_"
+LINES = 16  # herdr allows 16 rows per sidebar layout; [ui.sidebar.spaces] defines 16
+MAX_ITEMS = 10
+QUICK_ITEMS = 3  # quick items shown when both lists are long; spare slots go to the other list
+BATCH = 16  # herdr accepts at most 16 token keys per report
+DUE_KIND = {"overdue": "r", "today": "r", "soon": "y", "later": "g"}
+MARK_PREFIX = {"/": "▸ ", "!": "⊘ "}  # in progress, blocked
+INDENT = "\u2800\u2800"  # continuation lines; herdr strips leading spaces but keeps braille blanks
 
 
 def herdr(*args):
@@ -22,34 +34,127 @@ def herdr(*args):
     return subprocess.run([exe, *args], capture_output=True, text=True, check=True).stdout
 
 
-def open_items():
-    t = shutil.which("t") or os.path.expanduser("~/.local/bin/t")
-    if not os.access(t, os.X_OK):
-        return None
-    out = subprocess.run([t, "ls"], capture_output=True, text=True, check=True).stdout
-    # `t ls` prints one "#id  [!] summary  [due ...]" line per open item.
-    return [re.sub(r"\s+", " ", line).strip() for line in out.splitlines() if line.startswith("#")]
+def sidebar_text_width():
+    """Text cells in a sidebar row below the first: ui.sidebar_width minus herdr's indent,
+    scrollbar and divider columns (6)."""
+    path = os.environ.get("HERDR_CONFIG_PATH") or os.path.expanduser("~/.config/herdr/config.toml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = re.search(r"^sidebar_width\s*=\s*(\d+)", f.read(), re.M)
+    except OSError:
+        m = None
+    return (int(m.group(1)) if m else 26) - 6
+
+
+def cells(s):
+    def width(ch):
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            return 0
+        return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return sum(width(ch) for ch in s)
+
+
+def clip(text, width):
+    """text cut to width cells, ending in … when it was cut."""
+    if cells(text) <= width:
+        return text
+    out = ""
+    for ch in text:
+        if cells(out + ch) > width - 1:
+            break
+        out += ch
+    return out.rstrip() + "…"
+
+
+def split(text, width):
+    """(head, rest): the longest head that fits width cells, broken at a space when possible."""
+    head = clip(text, width + 1)[:-1] if cells(text) > width else text
+    if head == text:
+        return text, ""
+    space = head.rfind(" ")
+    if space > 0:
+        head = head[:space]
+    return head, text[len(head):].lstrip()
+
+
+def due_label(item, today):
+    try:
+        d = dt.date.fromisoformat(item["due"])
+    except ValueError:
+        return item["due"]
+    days = (d - today).days
+    if days < 0:
+        return "overdue"
+    if days == 0:
+        return "today"
+    return d.strftime("%a") if days <= 7 else d.strftime("%b %-d")
+
+
+def item_lines(item, today, width):
+    """One or two lines for an item, each a list of (token kind, value)."""
+    text = MARK_PREFIX.get(item["mark"], "") + item["summary"]
+    kind = "b" if item["priority"] == "high" else "t"
+    due = [(DUE_KIND.get(item["urgency"], "g"), due_label(item, today))] if item["due"] else []
+    room = width - (cells(due[0][1]) + 3 if due else 0)  # herdr puts " · " between tokens
+    if cells(text) <= room:
+        return [[(kind, text)] + due]
+    head, rest = split(text, width)
+    if not rest:  # the text fits a line but not next to the due date: due goes underneath
+        return [[(kind, head)], [(due[0][0], INDENT + due[0][1])]]
+    return [[(kind, head)], [(kind, clip(INDENT + rest, room))] + due]
+
+
+def layout(items, today, width):
+    """Up to LINES lines: the IMPORTANT list, then the QUICK list."""
+    if not items:
+        return [[("h", "TODO · nothing open")]]
+    important = [i for i in items if not i["quick"]]
+    quick = [i for i in items if i["quick"]]
+    n_quick = min(len(quick), max(QUICK_ITEMS, MAX_ITEMS - len(important)))
+    n_important = min(len(important), MAX_ITEMS - n_quick)
+
+    def section(title, group, limit, budget):
+        if not group:
+            return []
+        lines = [[("h", f"{title} · {len(group)}")]]
+        for item in group[:limit]:
+            more = item_lines(item, today, width)
+            if len(lines) + len(more) > budget:
+                break
+            lines += more
+        return lines
+
+    quick_lines = section("QUICK", quick, n_quick, LINES)
+    return section("IMPORTANT", important, n_important, LINES - len(quick_lines)) + quick_lines
 
 
 def main():
-    items = open_items()
-    if items is None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--width", type=int, help="text cells per sidebar row (default: from herdr config)")
+    width = ap.parse_args().width or sidebar_text_width()
+
+    t = shutil.which("t") or os.path.expanduser("~/.local/bin/t")
+    if not os.access(t, os.X_OK):
         return
+    items = json.loads(subprocess.run([t, "json"], capture_output=True, text=True, check=True).stdout)
     workspaces = json.loads(herdr("workspace", "list"))["result"]["workspaces"]
     if not workspaces:
         return
-    workspace = min(workspaces, key=lambda w: w["number"])["workspace_id"]
+    ws = min(workspaces, key=lambda w: w["number"])
 
-    shown = items if len(items) <= ROWS else items[: ROWS - 1] + [f"… {len(items) - ROWS + 1} more (prefix+t)"]
-    title = f"TODO · {len(items)} open" if items else "TODO · nothing open"
-    args = ["workspace", "report-metadata", workspace, "--source", SOURCE, "--ttl-ms", str(TTL_MS)]
-    args += ["--token", f"todo_title={title}"]
-    for i in range(1, ROWS + 1):
-        if i <= len(shown):
-            args += ["--token", f"todo{i}={shown[i - 1]}"]
-        else:
-            args += ["--clear-token", f"todo{i}"]
-    herdr(*args)
+    new = {}
+    for n, line in enumerate(layout(items, dt.date.today(), width), 1):
+        for kind, value in line:
+            if value:
+                new[f"{PREFIX}{kind}{n}"] = value
+    old = {k: v for k, v in (ws.get("tokens") or {}).items() if k.startswith(PREFIX)}
+    changes = [("--clear-token", k) for k in old if k not in new]
+    changes += [("--token", f"{k}={v}") for k, v in new.items() if old.get(k) != v]
+    for i in range(0, len(changes), BATCH):
+        args = ["workspace", "report-metadata", ws["workspace_id"], "--source", SOURCE]
+        for flag, value in changes[i:i + BATCH]:
+            args += [flag, value]
+        herdr(*args)
 
 
 if __name__ == "__main__":
