@@ -1,8 +1,21 @@
 #!/bin/bash
 # Neovim config lives in its own repo (github.com/jlumley/nvim), checked out at
 # ~/.config/nvim. Clone it only when nothing is there; never touch an existing config.
-# lazy.nvim bootstraps itself on first launch.
+# When Neovim itself is missing, run that repo's installer (Neovim binary + deps, sudo).
 
-if [ ! -e "$HOME/.config/nvim" ]; then
-  git clone https://github.com/jlumley/nvim "$HOME/.config/nvim"
+config=$HOME/.config/nvim
+[ -e "$config" ] || git clone https://github.com/jlumley/nvim "$config"
+
+case "$(uname -s)" in
+  Darwin) installer=$config/install/install-macos.sh ;;
+  Linux) installer=$config/install/install-debian.sh ;;
+  *) installer= ;;
+esac
+
+if command -v nvim >/dev/null 2>&1; then
+  echo "nvim: $(nvim --version | head -n1) already installed; to update it run ${installer:-the nvim repo installer}"
+elif [ -f "$installer" ]; then
+  bash "$installer"
+else
+  echo "nvim: not installed and no installer for $(uname -s) in $config/install" >&2
 fi

@@ -1,0 +1,9 @@
+#!/bin/bash
+# Link the scripts in bin/ into ~/.local/bin (on PATH via zshrc). Run from the repo root.
+
+mkdir -p "$HOME/.local/bin"
+for script in "$PWD"/bin/*; do
+  name=$(basename "$script")
+  [ "$name" = install ] && continue
+  ln -sf "$script" "$HOME/.local/bin/$name"
+done
