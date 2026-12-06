@@ -1,31 +1,47 @@
 # Added by tec agent
 [[ -x /Users/jeremy.lumley/.local/state/tec/profiles/base/current/global/init ]] && eval "$(/Users/jeremy.lumley/.local/state/tec/profiles/base/current/global/init zsh)"
 
-# Oh My Zsh: plugins/completions only. The prompt is Starship's (theme disabled).
-export ZSH="$HOME/.oh-my-zsh"
-ZSH_THEME=""
-zstyle ':omz:update' mode reminder
-DISABLE_LS_COLORS=true   # keep wish's `ls` (wls) instead of Oh My Zsh's `ls -G`
+# Plain zsh, no framework. Plugins come from Homebrew on macOS and apt on Debian
+# (zsh-autosuggestions, zsh-syntax-highlighting, zsh-completions on macOS only).
+zsh_shares=("${HOMEBREW_PREFIX:-/opt/homebrew}/share" /usr/share)
 
-# zsh-completions: extra completion definitions. Added to fpath (not plugins=)
-# so Oh My Zsh's single compinit picks them up, per its README.
-fpath+=("${ZSH_CUSTOM:-$ZSH/custom}/plugins/zsh-completions/src")
+# Completion: Homebrew's extra definitions on fpath before the single compinit.
+for share in $zsh_shares; do
+  [[ -d $share/zsh-completions ]] && fpath=("$share/zsh-completions" $fpath)
+  [[ -d $share/zsh/site-functions ]] && fpath=("$share/zsh/site-functions" $fpath)
+done
+autoload -Uz compinit && compinit
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'   # case-insensitive
 
-plugins=(
-  git
-  z                 # `z <part of dir>` jumps to frequently used dirs
-  fzf               # Ctrl-R history search, Ctrl-T file picker, Alt-C cd
-  # tool completions (only tools installed here)
-  brew gh kubectl gcloud kitty
-  rust npm node python pip uv
-  zsh-autosuggestions      # grey history suggestions; → to accept
-  zsh-syntax-highlighting  # must stay last
-)
-source "$ZSH/oh-my-zsh.sh"
+# History and directory options (what Oh My Zsh used to set).
+HISTFILE=$HOME/.zsh_history
+HISTSIZE=50000
+SAVEHIST=10000
+setopt extended_history hist_expire_dups_first hist_ignore_dups hist_ignore_space hist_verify share_history
+setopt auto_cd auto_pushd pushd_ignore_dups
 
-# Starship prompt (after Oh My Zsh so it owns the prompt)
-eval "$(starship init zsh)"
+# Up/down search history for lines starting with what is already typed.
+bindkey -e
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
 
+# fzf: Ctrl-R history search, Ctrl-T file picker, Alt-C cd
+command -v fzf >/dev/null 2>&1 && source <(fzf --zsh)
+
+# Grey history suggestions; → to accept
+for share in $zsh_shares; do
+  [[ -r $share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] &&
+    source $share/zsh-autosuggestions/zsh-autosuggestions.zsh && break
+done
+
+# Starship prompt
+command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"
+
+alias gd='git diff'   # the one Oh My Zsh git alias in use
 alias vim="nvim"
 
 # Route claude through devx (work laptop only)
@@ -45,3 +61,10 @@ fi
 
 # Personal bin on PATH (t, etc.)
 export PATH="$HOME/.local/bin:$PATH"
+
+# Must be sourced last, after every other widget is defined.
+for share in $zsh_shares; do
+  [[ -r $share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] &&
+    source $share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh && break
+done
+unset share zsh_shares
