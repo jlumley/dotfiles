@@ -1,3 +1,7 @@
+# git uses core.editor from git/config, so GIT_EDITOR is not set here.
+export EDITOR=nvim
+export VISUAL=nvim
+
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
 # Per-machine settings that must not be committed here (this repo is public).
