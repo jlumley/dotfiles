@@ -4,5 +4,8 @@ export VISUAL=nvim
 
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 
+# omp: per-machine model roles (untracked) on top of the shared omp/config.yml.
+[ -f "$HOME/.omp/agent/config.local.yml" ] && export PI_CONFIG_FILES="$HOME/.omp/agent/config.local.yml"
+
 # Per-machine settings that must not be committed here (this repo is public).
 [ -f "$HOME/.zshenv.local" ] && . "$HOME/.zshenv.local"

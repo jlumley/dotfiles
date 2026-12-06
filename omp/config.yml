@@ -1,8 +1,53 @@
+# Shared omp settings, linked to ~/.omp/agent/config.yml on every machine (omp/install).
+# This repo is public. Model roles stay null here, meaning "omp's default for this
+# machine's logins" (Claude on the personal machines). A machine that needs specific
+# models, like the work laptop's Shopify AI Proxy roles, sets them in its untracked
+# ~/.omp/agent/config.local.yml, which .zshenv loads on top through PI_CONFIG_FILES.
+# Every key Shopify's devx wrapper seeds is set here, so devx never writes into this file.
+setupVersion: 3
+startup:
+  setupWizard: false
+  checkUpdate: false
+update:
+  auto: false
 symbolPreset: nerd
 composer:
   shape: band
 theme:
   dark: everforest-kitty
-update:
-  auto: false
-setupVersion: 3
+  light: light
+display:
+  cacheMissMarker: true
+defaultThinkingLevel: xhigh
+hideThinkingBlock: true
+steeringMode: one-at-a-time
+advisor:
+  enabled: false
+git:
+  enabled: false
+github:
+  enabled: false
+task:
+  isolation:
+    enabled: false
+worktree:
+  clone: false
+  cleanSource: false
+skills:
+  customDirectories:
+    - ~/.pi/agent/skills
+modelRoles:
+  default: null
+  task: null
+  smol: null
+  tiny: null
+  slow: null
+  plan: null
+  advisor: null
+  vision: null
+  web: null
+  judge: null
+tui:
+  vimMode: true
+  vimYankToClipboard: true
+  vimStartMode: normal

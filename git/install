@@ -11,3 +11,5 @@ done
 
 # Commit to this repo with the personal email even where ~/.gitconfig sets a work one.
 git -C "$PWD" config user.email "$(git config --file "$PWD/git/config" user.email)"
+# Use this repo's hooks/ (pre-commit keeps model names out of the shared omp config).
+git -C "$PWD" config core.hooksPath hooks

@@ -89,6 +89,15 @@ dots pull                 # fast-forward from GitHub (e.g. on another machine)
   `~/.omp/agent/agent.db`), but a token typed into a setting (`searxng.token`,
   `live.apiKey` and the like) would land here: give those an environment variable instead,
   and check `dots` before committing.
+- **omp models are per machine.** The work laptop's model roles need Shopify's AI Proxy;
+  the other machines only have Claude. So `omp/config.yml` leaves every model role `null`
+  ("omp's default for this machine's logins"), and a machine that wants specific models
+  puts them in an untracked `~/.omp/agent/config.local.yml`, which `.zshenv` loads on top
+  through `PI_CONFIG_FILES`. omp's model selector saves to the shared file, so on the work
+  laptop change roles in `config.local.yml`; `hooks/pre-commit` (enabled by
+  `git/install`) refuses a commit that puts a model name into `omp/config.yml`. The shared
+  file also sets every key Shopify's `devx omp` wrapper seeds on launch, so devx never
+  writes Shopify defaults into it.
 - **Not tracked.** `~/.gitconfig` stays machine-local: Shopify's dev tool manages it (commit
   signing, credentials) and sets the work email for every repo. Git reads it after
   `~/.config/git/config`, so it wins where both set the same key; `git/install` gives this

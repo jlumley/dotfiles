@@ -1,0 +1,19 @@
+#!/bin/sh
+# Refuse commits that put a model into the shared omp config. Model roles are per machine
+# (the work laptop's need Shopify's AI Proxy; the others only have Claude), so they belong
+# in each machine's untracked ~/.omp/agent/config.local.yml. omp's model selector saves to
+# the shared file, which is how one would slip in. Enabled by git/install (core.hooksPath).
+
+git diff --cached --quiet -- omp/config.yml && exit 0
+models=$(git show :omp/config.yml 2>/dev/null | awk '
+  /^[^ #]/ { section = $1; overrides = 0 }
+  section == "modelRoles:" && /^  [A-Za-z]+:/ && $2 != "null" && $2 != "~" { print }
+  /^  agentModelOverrides:/ { overrides = 1; next }
+  overrides && /^    [A-Za-z]+:/ { print; next }
+  overrides && !/^    / { overrides = 0 }
+')
+[ -z "$models" ] && exit 0
+echo "pre-commit: omp/config.yml is shared by every machine, but it now names models:" >&2
+echo "$models" | sed 's/^/  /' >&2
+echo "Move them to ~/.omp/agent/config.local.yml (untracked) and set them back to null." >&2
+exit 1
