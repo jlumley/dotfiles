@@ -28,10 +28,11 @@ eval "$(starship init zsh)"
 
 alias vim="nvim"
 
-# Route claude through devx
-alias claude='devx claude'
-
-alias bb='devx shop-bb-fy'
+# Route claude through devx (work laptop only)
+if command -v devx >/dev/null 2>&1; then
+  alias claude='devx claude'
+  alias bb='devx shop-bb-fy'
+fi
 
 # herdr: Ctrl-h/j/k/l moves to the neighbouring pane (Neovim does the same at its split edges)
 if [[ $HERDR_ENV == 1 ]]; then

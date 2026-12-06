@@ -20,7 +20,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 
 | Folder | Installs |
 |---|---|
-| `zsh` | `~/.zshrc`, `~/.zprofile`, `~/.zshenv` |
+| `zsh` | `~/.zshrc`, `~/.zprofile`, `~/.zshenv` (which also sources an untracked `~/.zshenv.local` for per-machine settings) |
 | `bash` | `~/.bashrc` |
 | `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |

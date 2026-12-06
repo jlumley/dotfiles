@@ -1,1 +1,4 @@
-. "$HOME/.cargo/env"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+
+# Per-machine settings that must not be committed here (this repo is public).
+[ -f "$HOME/.zshenv.local" ] && . "$HOME/.zshenv.local"
