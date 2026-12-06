@@ -1,0 +1,8 @@
+symbolPreset: nerd
+composer:
+  shape: band
+theme:
+  dark: everforest-kitty
+update:
+  auto: false
+setupVersion: 3
