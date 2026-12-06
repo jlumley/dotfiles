@@ -26,7 +26,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
 | `herdr` | `~/.config/herdr/config.toml` |
-| `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme (selected with `omp config set`) |
+| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `tmux` | `~/.tmux.conf` and tpm, only if missing |
 | `bin` | scripts linked into `~/.local/bin`: `dots`, `herdr-todos` |
@@ -81,6 +81,11 @@ dots pull                 # fast-forward from GitHub (e.g. on another machine)
   editing it, the symlink is lost and changes stop showing up here. The tec agent edits
   `.zshrc`, `.zprofile` and `.bashrc`; `readlink ~/.zshrc` should print a path in this repo.
   Re-running that folder's `install` moves the replaced file aside and restores the link.
+- **omp settings are public.** `/settings` and `omp config set` write straight into
+  `omp/config.yml`, and this repo is public. Logins stay out of it (omp keeps them in
+  `~/.omp/agent/agent.db`), but a token typed into a setting (`searxng.token`,
+  `live.apiKey` and the like) would land here: give those an environment variable instead,
+  and check `dots` before committing.
 - **Not tracked.** `~/.gitconfig` stays machine-local: Shopify's dev tool manages it (commit
   signing, credentials) and sets the work email for every repo. Git reads it after
   `~/.config/git/config`, so it wins where both set the same key; `git/install` gives this

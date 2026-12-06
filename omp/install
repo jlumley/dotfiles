@@ -1,5 +1,7 @@
 #!/bin/bash
-# Install omp extensions and theme. Run from the repo root, as ../install does.
+# Install omp's settings, extensions and theme. Run from the repo root, as ../install does.
+# config.yml is omp's global settings; omp's own writes (/settings, omp config set) go
+# through the link, so they show up here as git changes.
 # herdr-omp-task.ts feeds the $task token used by herdr/config.toml's omp sidebar rows.
 # everforest-kitty.json is kitty/everforest.conf's palette as an omp theme. It is not
 # named "everforest" because a built-in theme of the same name would win over this file.
@@ -11,12 +13,6 @@ link() {
   ln -sf "$PWD/$source" "$target"
 }
 
+link omp/config.yml "$HOME/.omp/agent/config.yml"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
 link omp/everforest-kitty.json "$HOME/.omp/agent/themes/everforest-kitty.json"
-
-# omp rewrites config.yml itself, so select the theme there instead of linking the file.
-if command -v omp >/dev/null; then
-  omp config set theme.dark everforest-kitty >/dev/null
-else
-  echo "omp not on PATH: run 'omp config set theme.dark everforest-kitty' once it is"
-fi
