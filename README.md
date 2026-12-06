@@ -34,8 +34,9 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 ### Not installed by `./install`
 
 - [Homebrew](https://brew.sh) on macOS (`.zprofile` loads it; `nvim/install` uses it to install Neovim).
-- [Oh My Zsh](https://ohmyz.sh) with the `zsh-autosuggestions`, `zsh-syntax-highlighting`
-  and `zsh-completions` plugins, and [Starship](https://starship.rs).
+- [Starship](https://starship.rs), fzf, and the `zsh-autosuggestions` and
+  `zsh-syntax-highlighting` plugins (plus `zsh-completions` on macOS) from Homebrew or
+  apt. `.zshrc` uses no framework: it sources whichever copy exists.
 - [kitty](https://sw.kovidgoyal.net/kitty/), [herdr](https://herdr.dev), and the
   JetBrainsMono Nerd Font that `kitty.conf` asks for.
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
