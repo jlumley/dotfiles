@@ -1,0 +1,9 @@
+#!/bin/bash
+# Install Hammerspoon config (macOS only). Run from the repo root, as ../install does.
+# Hammerspoon itself: brew install --cask hammerspoon. Spoons stay local in ~/.hammerspoon/Spoons.
+
+[ "$(uname -s)" = Darwin ] || exit 0
+target=$HOME/.hammerspoon/init.lua
+mkdir -p "$(dirname "$target")"
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/hammerspoon/init.lua" "$target"

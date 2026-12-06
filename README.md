@@ -28,6 +28,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `herdr` | `~/.config/herdr/config.toml` |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
+| `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos` |
 
 ### Not installed by `./install`
@@ -38,6 +39,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   apt. `.zshrc` uses no framework: it sources whichever copy exists.
 - [kitty](https://sw.kovidgoyal.net/kitty/), [herdr](https://herdr.dev), and the
   JetBrainsMono Nerd Font that `kitty.conf` asks for.
+- [Hammerspoon](https://www.hammerspoon.org) on macOS: `brew install --cask hammerspoon`.
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
   `.bashrc` come from Shopify's tec agent.
 - Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3` from the Xcode
@@ -102,6 +104,11 @@ dots pull                 # fast-forward from GitHub (e.g. on another machine)
   signing, credentials) and sets the work email for every repo. Git reads it after
   `~/.config/git/config`, so it wins where both set the same key; `git/install` gives this
   repo the personal email locally.
+- **To do: replace AeroSpace with Hammerspoon.** Window management (tiling, workspaces)
+  should move from AeroSpace into `hammerspoon/init.lua`, so both Macs use one tool with
+  one shared config. AeroSpace isn't tracked here. On the Shopify Mac, Santa currently
+  blocks Hammerspoon (a signing-ID rule since the Dec 4, 2026 policy update), so it needs
+  an exception there first.
 - **Neovim history.** `nvim/nvim` was merged from
   [jlumley/nvim](https://github.com/jlumley/nvim) (now archived) with `git subtree`, keeping
   its history. `git log -- nvim/nvim/<file>` stops at the merge commit; for earlier history
