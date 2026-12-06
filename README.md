@@ -26,7 +26,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
 | `herdr` | `~/.config/herdr/config.toml` |
-| `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar |
+| `omp` | `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme (selected with `omp config set`) |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `tmux` | `~/.tmux.conf` and tpm, only if missing |
 | `bin` | scripts linked into `~/.local/bin`: `dots`, `herdr-todos` |
