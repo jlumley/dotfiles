@@ -28,7 +28,6 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `herdr` | `~/.config/herdr/config.toml` |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
-| `tmux` | `~/.tmux.conf` and tpm, only if missing |
 | `bin` | scripts linked into `~/.local/bin`: `dots`, `herdr-todos` |
 
 ### Not installed by `./install`
