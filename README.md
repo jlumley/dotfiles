@@ -28,7 +28,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `herdr` | `~/.config/herdr/config.toml` |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
-| `bin` | scripts linked into `~/.local/bin`: `dots`, `herdr-todos` |
+| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos` |
 
 ### Not installed by `./install`
 
@@ -40,6 +40,8 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   JetBrainsMono Nerd Font that `kitty.conf` asks for.
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
   `.bashrc` come from Shopify's tec agent.
+- Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3` from the Xcode
+  Command Line Tools; Debian: `apt install python3`).
 
 ## How the pieces fit
 
@@ -60,8 +62,10 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   `t`'s colours. herdr runs `bin/herdr-todos` every 10s from a tab bar command entry; it
   reads `t json` and reports each line as tokens on workspace 1, which
   `[ui.sidebar.spaces]` renders. `prefix+t` opens `t` in a popup and refreshes on close.
-  Needs `t` at `~/.local/bin/t` (from the brain bank, with `json` and quick support);
-  without it the panel is empty.
+  `t` keeps its files in `$T_DIR`, else `~/.brain/memory-bank/personal/tasks` when the
+  brain bank exists (this laptop), else `~/.local/share/t`, and creates them on first use,
+  so the panel and `prefix+t` work on any machine after `./install`. The to-do data itself
+  stays on each machine; it is not in this repo.
 
 ## dots
 

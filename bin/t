@@ -1,0 +1,767 @@
+#!/usr/bin/env python3
+"""t: tiny to-do CLI over two markdown files.
+
+  t                 interactive: j/k move, tab/space select, h/l pick action
+                    (done/canceled/in progress/blocked/open), enter apply,
+                    x cancel, n new (same trailing due/priority/quick as `t a`),
+                    e edit text/due/priority/quick/note, a all, u undo, ? keys,
+                    q quit; piped or non-terminal: same as `t ls`
+  t ls              print open items: important ones first, then quick ones
+  t json            print open items as JSON, in the same order, for scripts
+  t 24 25           mark done (moves them to done.md)
+  t x 24            cancel (moves to done.md as [-])
+  t s 3             toggle in progress [/]
+  t b 23            toggle blocked [!]
+  t q 23            toggle quick: a few minutes' work, for while you wait on something
+  t a Buy milk fri h  add; trailing due (YYYY-MM-DD, MM-DD, +N, mon..sun, today, tom),
+                    priority (h/m/l) and q (quick) are optional, in any order
+  t n 24 some note  set the note line under an item
+  t e               open todo.md in $EDITOR
+  t u               undo the last change
+  t l               show recently closed (done.md)
+
+Files: {todo,done}.md in $T_DIR; otherwise ~/.brain/memory-bank/personal/tasks when the
+brain bank exists, else ~/.local/share/t. Missing files are created on first use.
+"""
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+BRAIN_TASKS = os.path.expanduser("~/.brain/memory-bank/personal/tasks")
+DIR = os.path.expanduser(os.environ.get("T_DIR")
+                         or (BRAIN_TASKS if os.path.isdir(BRAIN_TASKS) else "~/.local/share/t"))
+TODO = os.path.join(DIR, "todo.md")
+DONE = os.path.join(DIR, "done.md")
+BAK = os.path.expanduser("~/.cache/t")  # one-level undo, kept out of the to-do folder
+TODO_HEADER = """# To-do
+
+Open items only. When an item is finished or dropped, move it to `done.md` as one line.
+Line format: `- [ ] #id Summary · due YYYY-MM-DD · priority · quick`, with an optional indented note line. `due` and `quick` are optional; `quick` marks a few minutes' work to knock out while waiting on something.
+Marks: `[ ]` open, `[/]` in progress, `[!]` blocked.
+
+Next id: 1
+"""
+DONE_HEADER = """# Done
+
+Finished `[x]` and canceled `[-]` items, newest first. One line each; don't edit old entries.
+"""
+ITEM = re.compile(r"^- \[(.)\] #(\d+) (.+?)\s*$")
+NEXT = re.compile(r"^Next id: (\d+)\s*$")
+PRI = {"h": "high", "m": "medium", "l": "low", "high": "high", "medium": "medium", "low": "low"}
+QUICK = "quick"  # optional `· quick` part: a few minutes' work, for while you wait
+DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+TTY = sys.stdout.isatty()
+
+
+def c(code, s):
+    return f"\033[{code}m{s}\033[0m" if TTY else s
+
+
+def read(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read().split("\n")
+
+
+def write(p, lines):
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def ensure_files():
+    """Create the to-do folder and empty todo.md/done.md on a machine that has none."""
+    os.makedirs(DIR, mode=0o700, exist_ok=True)
+    for p, header in ((TODO, TODO_HEADER), (DONE, DONE_HEADER)):
+        if not os.path.exists(p):
+            write(p, header.split("\n"))
+
+
+def bak(p):
+    return os.path.join(BAK, os.path.basename(p))
+
+
+def backup():
+    os.makedirs(BAK, mode=0o700, exist_ok=True)
+    for p in (TODO, DONE):
+        shutil.copy2(p, bak(p))
+
+
+def items(lines):
+    """Yield (index, mark, id, text, note_index_or_None) for each item."""
+    for i, l in enumerate(lines):
+        m = ITEM.match(l)
+        if m:
+            note = i + 1 if i + 1 < len(lines) and lines[i + 1].startswith("  ") else None
+            yield i, m.group(1), int(m.group(2)), m.group(3), note
+
+
+def find(lines, n):
+    for it in items(lines):
+        if it[2] == n:
+            return it
+    sys.exit(f"t: no open item #{n}")
+
+
+def parse_due(tok, today):
+    t = tok.lower()
+    if t in ("today", "tod"):
+        return today
+    if t in ("tom", "tomorrow"):
+        return today + dt.timedelta(1)
+    if re.fullmatch(r"\+\d+", t):
+        return today + dt.timedelta(int(t[1:]))
+    day = next((i for i, d in enumerate(DAYS) if len(t) >= 3 and d.startswith(t)), None)
+    if day is not None:
+        delta = (day - today.weekday()) % 7 or 7
+        return today + dt.timedelta(delta)
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t):
+            return dt.date.fromisoformat(t)
+        if re.fullmatch(r"\d{1,2}-\d{1,2}", t):
+            mo, d = map(int, t.split("-"))
+            x = dt.date(today.year, mo, d)
+            return x if x >= today else dt.date(today.year + 1, mo, d)
+    except ValueError:
+        pass
+    return None
+
+
+def parse_rows(lines):
+    """Open items as dicts, sorted the way `show` prints them: important ones first, then
+    quick ones; each group by due date, priority and id."""
+    rows = []
+    for i, mark, n, text, note in items(lines):
+        parts = [p.strip() for p in text.split("·")]
+        rows.append({"id": n, "mark": mark, "summ": parts[0],
+                     "due": next((p[4:] for p in parts[1:] if p.startswith("due ")), None),
+                     "pri": next((p for p in parts[1:] if p in ("high", "medium", "low")), ""),
+                     "quick": QUICK in parts[1:],
+                     "note": lines[note].strip() if note is not None else ""})
+    order = {"high": 0, "medium": 1, "low": 2, "": 3}
+    rows.sort(key=lambda r: (r["quick"], r["due"] or "9999", order[r["pri"]], r["id"]))
+    return rows
+
+
+def due_info(due, today):
+    """(label, urgency) for a due date. urgency is overdue, today, soon (within 7 days)
+    or later, and None when the date can't be read."""
+    try:
+        d = dt.date.fromisoformat(due)
+    except ValueError:
+        return f"due {due}", None
+    days = (d - today).days
+    label = d.strftime("%a %b %-d")
+    if days < 0:
+        return f"OVERDUE {label}", "overdue"
+    if days == 0:
+        return "due TODAY", "today"
+    return f"due {label}", "soon" if days <= 7 else "later"
+
+
+URGENCY_SGR = {"overdue": "1;31", "today": "1;31", "soon": "33", "later": "2"}
+
+
+def show(lines):
+    today = dt.date.today()
+    rows = parse_rows(lines)
+    if not rows:
+        print("Nothing open.")
+        return
+    for k, r in enumerate(rows):
+        if r["quick"] and (k == 0 or not rows[k - 1]["quick"]):
+            print(("\n" if k else "") + c("1", "Quick"))
+        tag = {"/": c("36", " [doing]"), "!": c("33", " [blocked]")}.get(r["mark"], "")
+        when = ""
+        if r["due"]:
+            label, urgency = due_info(r["due"], today)
+            when = "  " + (c(URGENCY_SGR[urgency], label) if urgency else label)
+        num = c("2", f"#{r['id']:<3}")
+        p = c("1", " !") if r["pri"] == "high" else ""
+        print(f"{num}{p} {r['summ']}{tag}{when}")
+
+
+def show_json(lines):
+    today = dt.date.today()
+    out = []
+    for r in parse_rows(lines):
+        label, urgency = due_info(r["due"], today) if r["due"] else (None, None)
+        out.append({"id": r["id"], "mark": r["mark"], "summary": r["summ"], "due": r["due"],
+                    "due_label": label, "urgency": urgency, "priority": r["pri"],
+                    "quick": r["quick"], "note": r["note"]})
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def close(nums, mark):
+    lines, done = read(TODO), read(DONE)
+    today = dt.date.today().isoformat()
+    targets = sorted({find(lines, n)[:5] for n in nums}, reverse=True)
+    backup()
+    new = []
+    for i, _, n, text, note in targets:
+        summ = text.split("·")[0].strip()
+        new.append((n, f"- [{mark}] #{n} {summ} · {today}"))
+        del lines[i:(note or i) + 1]
+    at = next((k for k, l in enumerate(done) if ITEM.match(l)), len(done))
+    done[at:at] = [l for _, l in sorted(new, key=lambda x: -x[0])]
+    write(TODO, lines)
+    write(DONE, done)
+    verb = "Done" if mark == "x" else "Canceled"
+    for n, l in sorted(new):
+        print(f"{verb}: {l.split(' ', 3)[3].rsplit(' · ', 1)[0]}")
+
+
+def toggle(n, mark):
+    lines = read(TODO)
+    i, cur, _, text, _ = find(lines, n)
+    backup()
+    new = " " if cur == mark else mark
+    lines[i] = f"- [{new}] #{n} {text}"
+    write(TODO, lines)
+    label = {" ": "open", "/": "in progress", "!": "blocked"}[new]
+    print(f"#{n} {text.split('·')[0].strip()}: {label}")
+
+
+def toggle_quick(n):
+    lines = read(TODO)
+    i, mark, _, text, _ = find(lines, n)
+    parts = [p.strip() for p in text.split("·")]
+    quick = QUICK in parts[1:]
+    rest = [p for p in parts[1:] if p != QUICK] + ([] if quick else [QUICK])
+    backup()
+    lines[i] = f"- [{mark}] #{n} " + " · ".join([parts[0], *rest])
+    write(TODO, lines)
+    print(f"#{n} {parts[0]}: {'important' if quick else 'quick'}")
+
+
+def add(words):
+    if not words:
+        sys.exit("t: usage: t a <summary> [due] [h|m|l] [q]")
+    today = dt.date.today()
+    due = pri = None
+    quick = False
+    while len(words) > 1:
+        w = words[-1]
+        if pri is None and w.lower() in PRI:
+            pri = PRI[w.lower()]
+        elif not quick and w.lower() in ("q", QUICK):
+            quick = True
+        elif due is None and parse_due(w, today):
+            due = parse_due(w, today)
+        else:
+            break
+        words = words[:-1]
+    lines = read(TODO)
+    k = next((k for k, l in enumerate(lines) if NEXT.match(l)), None)
+    if k is None:
+        sys.exit("t: todo.md has no 'Next id:' line")
+    n = int(NEXT.match(lines[k]).group(1))
+    backup()
+    lines[k] = f"Next id: {n + 1}"
+    line = f"- [ ] #{n} {' '.join(words)}"
+    if due:
+        line += f" · due {due.isoformat()}"
+    line += f" · {pri or 'medium'}"
+    if quick:
+        line += f" · {QUICK}"
+    last = max([it[4] or it[0] for it in items(lines)], default=None)
+    at = last + 1 if last is not None else len(lines)
+    if last is None:
+        lines.append("")
+        at = len(lines)
+    lines.insert(at, line)
+    write(TODO, lines)
+    print(f"Added #{n} {' '.join(words)}" + (f" · due {due:%a %b %-d}" if due else "")
+          + (" · quick" if quick else ""))
+    return n
+
+
+def note(n, words):
+    lines = read(TODO)
+    i, _, _, _, ni = find(lines, n)
+    backup()
+    text = "  " + " ".join(words)
+    if ni is not None:
+        lines[ni] = text
+    else:
+        lines.insert(i + 1, text)
+    write(TODO, lines)
+    print(f"#{n} note set")
+
+
+def edit_item(n, summ, due, pri, quick, note_text):
+    """Rewrite item n in place, keeping its mark and any extra · parts. An empty note
+    removes the note line. Returns False when nothing changed (no write, no backup)."""
+    lines = read(TODO)
+    i, mark, _, text, ni = find(lines, n)
+    extras = [p.strip() for p in text.split("·")[1:]
+              if p.strip() and not p.strip().startswith("due ") and p.strip() not in PRI.values()
+              and p.strip() != QUICK]
+    parts = ([summ, *extras] + ([f"due {due.isoformat()}"] if due else []) + [pri]
+             + ([QUICK] if quick else []))
+    line = f"- [{mark}] #{n} " + " · ".join(parts)
+    if line == lines[i] and note_text == (lines[ni].strip() if ni is not None else ""):
+        return False
+    backup()
+    lines[i] = line
+    if note_text and ni is not None:
+        lines[ni] = "  " + note_text
+    elif note_text:
+        lines.insert(i + 1, "  " + note_text)
+    elif ni is not None:
+        del lines[ni]
+    write(TODO, lines)
+    return True
+
+
+def undo():
+    if not os.path.exists(bak(TODO)):
+        sys.exit("t: nothing to undo")
+    for p in (TODO, DONE):
+        shutil.copy2(bak(p), p)
+        os.remove(bak(p))
+    print("Undone.")
+
+
+def recent(k=10):
+    shown = 0
+    for l in read(DONE):
+        if ITEM.match(l) and shown < k:
+            print(c("2", l[2:]))
+            shown += 1
+
+
+def nums(args):
+    try:
+        return [int(a.lstrip("#")) for a in args]
+    except ValueError:
+        sys.exit("t: expected item numbers")
+
+
+# --------------------------------------------------------------------- tui
+# Interactive mode (bare `t` in a terminal), curses. Same file semantics as the subcommands:
+# done/canceled close items into done.md; the other actions set the mark in
+# place. u undoes the last change, exactly like `t u`.
+
+ACTS = (("done", "x"), ("canceled", "-"), ("in progress", "/"),
+        ("blocked", "!"), ("open", " "))
+MARKS = {" ": "[ ]", "/": "[/]", "!": "[!]"}
+KEYS = (("j/k ↑/↓", "move"),
+        ("tab/space", "select the item under the cursor"),
+        ("a", "select all / none"),
+        ("h/l ←/→", "pick the action in the bottom row"),
+        ("enter", "apply that action to the selected items, or the cursor item"),
+        ("x", "cancel: moves selected or cursor items to done.md as [-]"),
+        ("n", "new to-do"),
+        ("e", "edit text, due date, priority, quick and note"),
+        ("u", "undo the last change"),
+        ("q/esc", "quit"))
+
+
+def tui_rows():
+    """Open items, sorted the way `show` prints them."""
+    return parse_rows(read(TODO))
+
+
+def tui_apply(ids, act):
+    """Apply an ACTS entry (label, mark) to item ids. Returns (status, changed)."""
+    label, mark = act
+    nums = sorted(ids)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            if mark in ("x", "-"):
+                close(nums, mark)
+            else:
+                lines = read(TODO)
+                backup()
+                for n in nums:
+                    i, _, _, text, _ = find(lines, n)
+                    lines[i] = f"- [{mark}] #{n} {text}"
+                write(TODO, lines)
+    except SystemExit as e:  # find(): the item vanished underneath us
+        return str(e), False
+    if mark in ("x", "-"):
+        return buf.getvalue().strip().replace("\n", " · ") or "Nothing to close.", True
+    return ", ".join(f"#{n}" for n in nums) + f" → {label}", True
+
+
+def tui_undo():
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            undo()
+    except SystemExit as e:
+        return str(e)
+    return buf.getvalue().strip() or "Undone."
+
+
+def tui_add(text):
+    """Add an item from prompt text in `t a` syntax. Returns (status, new id or None)."""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            n = add(text.split())
+    except SystemExit as e:  # todo.md lost its 'Next id:' line
+        return str(e), None
+    return buf.getvalue().strip(), n
+
+
+def tui_edit(n, text, due_s, pri_s, quick_s, note_text):
+    """Validate the edit form and save it. Returns (saved_or_unchanged, status or error)."""
+    summ, due_s, pri_s = text.strip(), due_s.strip(), pri_s.strip().lower()
+    quick_s = quick_s.strip().lower()
+    if not summ:
+        return False, "the to-do text can't be empty"
+    if "·" in summ:
+        return False, "the to-do text can't contain ·"
+    due = None
+    if due_s and due_s.lower() != "none":
+        due = parse_due(due_s, dt.date.today())
+        if due is None:
+            return False, f"can't read due date {due_s!r}: try fri, tom, +3, 12-20 or 2026-12-20"
+    if pri_s and pri_s not in PRI:
+        return False, f"priority {pri_s!r}: use h, m or l"
+    if quick_s not in ("", "y", "yes", "n", "no"):
+        return False, f"quick {quick_s!r}: use y or n"
+    try:
+        changed = edit_item(n, summ, due, PRI.get(pri_s, "medium"), quick_s in ("y", "yes"),
+                            note_text.strip())
+    except SystemExit as e:  # find(): the item vanished underneath us
+        return False, str(e)
+    if not changed:
+        return True, "No changes."
+    return True, f"Saved #{n} {summ}" + (f" · due {due:%a %b %-d}" if due else "")
+
+
+def tui():
+    import curses
+    import locale
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        pass
+
+    class Field:
+        """One-line input with readline keys: ←/→, ctrl-a/e, backspace/delete, ctrl-u/k/w."""
+
+        def __init__(self, label, text, hint):
+            self.label, self.text, self.pos, self.hint = label, text, len(text), hint
+
+        def key(self, k, scr):
+            t, p = self.text, self.pos
+            if k in (127, 8, curses.KEY_BACKSPACE):
+                t, p = t[:max(p - 1, 0)] + t[p:], max(p - 1, 0)
+            elif k in (curses.KEY_DC, 4):  # delete, ctrl-d
+                t = t[:p] + t[p + 1:]
+            elif k in (curses.KEY_LEFT, 2):  # ctrl-b
+                p = max(p - 1, 0)
+            elif k in (curses.KEY_RIGHT, 6):  # ctrl-f
+                p = min(p + 1, len(t))
+            elif k in (curses.KEY_HOME, 1):  # ctrl-a
+                p = 0
+            elif k in (curses.KEY_END, 5):  # ctrl-e
+                p = len(t)
+            elif k == 21:  # ctrl-u: delete to the start
+                t, p = t[p:], 0
+            elif k == 11:  # ctrl-k: delete to the end
+                t = t[:p]
+            elif k == 23:  # ctrl-w: delete the word before the cursor
+                head = t[:p].rstrip()
+                head = head[: len(head) - len(head.split()[-1])] if head else ""
+                t, p = head + t[p:], len(head)
+            elif 32 <= k < 256:  # one byte of UTF-8 text; this curses build lacks get_wch
+                seq = bytes([k])
+                if k >= 0xC0:  # lead byte: read the rest of the character
+                    seq += bytes(scr.getch() for _ in range(1 if k < 0xE0 else 2 if k < 0xF0 else 3))
+                ch = seq.decode("utf-8", "replace")
+                if ch.isprintable():
+                    t, p = t[:p] + ch + t[p:], p + len(ch)
+            self.text, self.pos = t, p
+
+        def draw(self, put, y, w, attr):
+            """Draw on row y, scrolled so the cursor stays visible; returns the cursor column."""
+            put(y, 0, self.label, attr)
+            x = len(self.label)
+            room = max(w - x - 1, 1)
+            off = max(0, self.pos - room + 1)
+            put(y, x, self.text[off:off + room])
+            return x + self.pos - off
+
+    def run(scr):
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        curses.set_escdelay(25)  # Esc cancels/quits at once, not after ncurses' 1 s wait
+        col = {}
+        if curses.has_colors():
+            curses.start_color()
+            curses.use_default_colors()
+            for k, c in ((1, curses.COLOR_RED), (2, curses.COLOR_YELLOW), (3, curses.COLOR_CYAN)):
+                curses.init_pair(k, c, -1)
+            col = {k: curses.color_pair(k) for k in (1, 2, 3)}
+        today = dt.date.today()
+        sel, cur, act, msg = set(), 0, 0, ""
+        cur_id = None
+        form = None  # open prompt: kind "new" or "edit", item id, fields, focus, err, keys
+        show_keys = False  # ? key list
+
+        def open_form(kind, fields, keys, item=None):
+            try:
+                curses.curs_set(1)
+            except curses.error:
+                pass
+            return {"kind": kind, "id": item, "fields": fields, "focus": 0, "err": "", "keys": keys}
+
+        while True:
+            rows = tui_rows()
+            sel &= {r["id"] for r in rows}
+            ids = [r["id"] for r in rows]
+            if cur_id in ids:
+                cur = ids.index(cur_id)
+            elif rows:
+                cur = min(cur, len(rows) - 1)
+                cur_id = rows[cur]["id"]
+            else:
+                cur, cur_id = 0, None
+
+            h, w = scr.getmaxyx()
+            scr.erase()
+
+            def put(y, x, s, a=0):
+                if 0 <= y < h and 0 <= x < w - 1:
+                    try:
+                        scr.addstr(y, x, s[: w - x - 1], a)
+                    except curses.error:
+                        pass
+
+            def due_badge(due):
+                if not due:
+                    return "", 0
+                label, urgency = due_info(due, today)
+                red = col.get(1, curses.A_BOLD)
+                return label, {"overdue": red, "today": red, "soon": col.get(2, 0)}.get(urgency, curses.A_DIM)
+
+            nq = sum(r["quick"] for r in rows)
+            put(0, 0, f" to-do · {len(rows)} open" + (f" · {nq} quick" if nq else ""), curses.A_DIM)
+            put(0, max(w - 10, 1), today.strftime("%a %b %-d"), curses.A_DIM)
+
+            blocks = []  # (segments, note or None); segments = [(text, attr)]
+            for r in rows:
+                mattr = {" ": curses.A_DIM, "/": col.get(3, 0),
+                         "!": col.get(2, curses.A_BOLD)}[r["mark"]]
+                segs = [(f" [{'x' if r['id'] in sel else ' '}] ",
+                         curses.A_BOLD if r["id"] in sel else 0),
+                        (MARKS[r["mark"]], mattr),
+                        (f" #{r['id']:<3} ", curses.A_DIM),
+                        ("q " if r["quick"] else "  ", col.get(3, curses.A_BOLD))]
+                badge, battr = due_badge(r["due"])
+                used = sum(len(t) for t, _ in segs)
+                avail = w - 1 - used - (len(badge) + 1 if badge else 0)
+                summ = r["summ"][: max(avail - 1, 0)] + "…" if len(r["summ"]) > avail else r["summ"]
+                segs.append((summ, curses.A_BOLD if r["pri"] == "high" else 0))
+                if badge:
+                    pad = w - 1 - used - len(summ) - len(badge)
+                    if pad >= 1:
+                        segs += [(" " * pad, 0), (badge, battr)]
+                    else:
+                        segs.append((f"  {badge}", battr))
+                note = (" " * used + r["note"], curses.A_DIM) if r["note"] else None
+                blocks.append((segs, note))
+
+            if rows:
+                heights = [1 + (1 if nt else 0) for _s, nt in blocks]
+                starts, y = [], 1
+                for bh in heights:
+                    starts.append(y)
+                    y += bh + 1
+                bottom = h - (len(form["fields"]) + 5 if form and form["kind"] == "edit" else 5)
+                off = max(0, starts[cur] + heights[cur] - 1 - bottom)
+                for i, ((segs, nt), bh) in enumerate(zip(blocks, heights)):
+                    yy = starts[i] - off
+                    if yy > bottom or yy + bh - 1 < 1:
+                        continue
+                    rev = curses.A_REVERSE if i == cur else 0
+                    x = 0
+                    for t, a in segs:
+                        put(yy, x, t, a | rev)
+                        x += len(t)
+                    if nt:
+                        put(yy + 1, 0, nt[0], nt[1])
+            else:
+                put(1, 0, "Nothing open.  n adds one", curses.A_DIM)
+
+            if show_keys:
+                for y in range(1, h - 4):
+                    put(y, 0, " " * (w - 1))
+                put(1, 0, "keys", curses.A_BOLD)
+                for i, (key, what) in enumerate(KEYS):
+                    put(3 + i, 2, f"{key:<11}{what}")
+                put(4 + len(KEYS), 0, "any key closes this", curses.A_DIM)
+
+            if form:
+                fields, focus = form["fields"], form["focus"]
+                top = h - 2 - len(fields)  # first field row
+                if form["kind"] == "edit":
+                    put(top - 1, 0, form["err"] or f"edit #{form['id']}",
+                        col.get(1, curses.A_BOLD) | curses.A_BOLD if form["err"] else curses.A_BOLD)
+                cx = 0
+                for i, f in enumerate(fields):
+                    attr = (curses.A_BOLD if len(fields) == 1 else
+                            curses.A_REVERSE | curses.A_BOLD if i == focus else curses.A_DIM)
+                    c = f.draw(put, top + i, w, attr)
+                    if i == focus:
+                        cx = c
+                put(h - 2, 0, fields[focus].hint, curses.A_DIM)
+                put(h - 1, 0, form["keys"], curses.A_DIM)
+                try:
+                    scr.move(top + focus, cx)
+                except curses.error:
+                    pass
+            else:
+                if msg:
+                    put(h - 3, 0, msg, curses.A_BOLD)
+                x = 0
+                for i, (lab, _m) in enumerate(ACTS):
+                    on = i == act
+                    txt = f"[ {lab} ]" if on else f"  {lab}  "
+                    put(h - 2, x, txt, curses.A_REVERSE | curses.A_BOLD if on else 0)
+                    x += len(txt) + 1
+                put(h - 2, x + 1, "h/l to pick", curses.A_DIM)
+                put(h - 1, 0, "j/k · tab select · enter apply · n new · e edit · x cancel · u undo · ? keys",
+                    curses.A_DIM)
+            scr.refresh()
+
+            if show_keys:
+                scr.getch()
+                show_keys = False
+                continue
+
+            if form:
+                k = scr.getch()
+                fields, focus = form["fields"], form["focus"]
+                form["err"] = ""
+                if k in (10, 13, curses.KEY_ENTER):
+                    if form["kind"] == "new":
+                        if fields[0].text.strip():
+                            msg, new_id = tui_add(fields[0].text)
+                            if new_id is not None:
+                                cur_id = new_id
+                        form = None
+                    else:
+                        ok, text = tui_edit(form["id"], *(f.text for f in fields))
+                        if ok:
+                            msg, form = text, None
+                        else:
+                            form["err"] = text
+                elif k == 27:
+                    form = None
+                elif k in (9, curses.KEY_DOWN) and len(fields) > 1:
+                    form["focus"] = (focus + 1) % len(fields)
+                elif k in (curses.KEY_BTAB, curses.KEY_UP) and len(fields) > 1:
+                    form["focus"] = (focus - 1) % len(fields)
+                else:
+                    fields[focus].key(k, scr)
+                if form is None:
+                    try:
+                        curses.curs_set(0)
+                    except curses.error:
+                        pass
+                continue
+
+            k = scr.getch()
+            n = len(rows)
+            if k in (ord("j"), curses.KEY_DOWN) and n:
+                cur = min(cur + 1, n - 1)
+                cur_id = rows[cur]["id"]
+            elif k in (ord("k"), curses.KEY_UP) and n:
+                cur = max(cur - 1, 0)
+                cur_id = rows[cur]["id"]
+            elif k in (ord("l"), curses.KEY_RIGHT):
+                act = (act + 1) % len(ACTS)
+            elif k in (ord("h"), curses.KEY_LEFT):
+                act = (act - 1) % len(ACTS)
+            elif k in (9, ord(" ")) and n:
+                sel ^= {rows[cur]["id"]}
+            elif k == ord("a") and n:
+                sel = set() if len(sel) == n else {r["id"] for r in rows}
+            elif k in (10, 13, curses.KEY_ENTER) and n:
+                msg, _changed = tui_apply(sel or {rows[cur]["id"]}, ACTS[act])
+                sel = set()
+            elif k == ord("x") and n:
+                msg, _changed = tui_apply(sel or {rows[cur]["id"]}, ACTS[1])  # canceled
+                sel = set()
+            elif k == ord("?"):
+                show_keys, msg = True, ""
+            elif k == ord("n"):
+                form, msg = open_form("new", [Field(
+                    "new › ", "", "end with a due date (fri, tom, +3, 12-20), priority (h/m/l) and/or q for quick")],
+                    "enter add · esc cancel · ←/→ ctrl-a/e move · ctrl-u/k/w delete"), ""
+            elif k == ord("e") and n:
+                r = rows[cur]
+                form, msg = open_form("edit", [
+                    Field("    text › ", r["summ"], "the to-do itself"),
+                    Field("     due › ", r["due"] or "", "fri, tom, +3, 12-20 or 2026-12-20; empty for none"),
+                    Field("priority › ", r["pri"] or "medium", "h, m or l"),
+                    Field("   quick › ", "y" if r["quick"] else "n", "y: a few minutes' work, for while you wait on something"),
+                    Field("    note › ", r["note"], "one line shown under the item; empty for none"),
+                ], "tab/↑↓ field · enter save · esc cancel · ←/→ ctrl-a/e move · ctrl-u/k/w delete",
+                    r["id"]), ""
+            elif k == ord("u"):
+                msg = tui_undo()
+                sel = set()
+            elif k in (ord("q"), 27):
+                return 0
+
+    try:
+        return curses.wrapper(run)
+    except KeyboardInterrupt:
+        return 0
+
+
+def main(a):
+    ensure_files()
+    if not a:
+        return tui() if sys.stdin.isatty() and TTY else show(read(TODO))
+    cmd, rest = a[0], a[1:]
+    if cmd in ("ls", "list"):
+        return show(read(TODO))
+    if cmd == "json":
+        return show_json(read(TODO))
+    if cmd.lstrip("#").isdigit():
+        return close(nums(a), "x")
+    if cmd in ("d", "done") and rest:
+        return close(nums(rest), "x")
+    if cmd in ("x", "cancel") and rest:
+        return close(nums(rest), "-")
+    if cmd in ("s", "start") and len(rest) == 1:
+        return toggle(nums(rest)[0], "/")
+    if cmd in ("b", "block") and len(rest) == 1:
+        return toggle(nums(rest)[0], "!")
+    if cmd in ("q", "quick") and len(rest) == 1:
+        return toggle_quick(nums(rest)[0])
+    if cmd in ("a", "add"):
+        add(rest)
+        return 0
+    if cmd in ("n", "note") and len(rest) >= 2:
+        return note(nums(rest[:1])[0], rest[1:])
+    if cmd in ("e", "edit"):
+        return subprocess.call([os.environ.get("EDITOR", "vim"), TODO])
+    if cmd in ("u", "undo"):
+        return undo()
+    if cmd in ("l", "log"):
+        return recent()
+    print(__doc__.strip())
+    return 0 if cmd in ("h", "-h", "--help", "help") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]) or 0)
