@@ -57,7 +57,8 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   same at the prompt. Both only inside herdr (`HERDR_ENV=1`).
 - **herdr's agent sidebar.** omp rows show `$task`, reported by
   `omp/herdr-omp-task.ts`: the omp session name without its emoji. Other agents show their
-  terminal title.
+  terminal title. `/rename ZANY: deep dive` keeps your code: omp adds its own icon and code
+  in front of a title without an icon, and the extension drops omp's code again.
 - **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
   instead of workspaces: an IMPORTANT list and a QUICK list (`t a … q` or `t q <id>`
   marks a few-minute task), at most 10 items on 16 lines, long ones wrapped, due dates in
