@@ -1,5 +1,5 @@
 -- Hammerspoon config, shared by the Shopify work Mac and the personal Mac (dotfiles).
--- TODO: replace AeroSpace with Hammerspoon for window management (see README).
+-- Window management and the work Mac's hotkeys are parked (see README, Notes).
 
 -- `hs` command-line tool, e.g. `hs -c 'hs.reload()'` or `hs -c 'hs.inspect(appKeys)'`.
 require("hs.ipc")

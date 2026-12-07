@@ -104,11 +104,10 @@ dots pull                 # fast-forward from GitHub (e.g. on another machine)
   signing, credentials) and sets the work email for every repo. Git reads it after
   `~/.config/git/config`, so it wins where both set the same key; `git/install` gives this
   repo the personal email locally.
-- **To do: replace AeroSpace with Hammerspoon.** Window management (tiling, workspaces)
-  should move from AeroSpace into `hammerspoon/init.lua`, so both Macs use one tool with
-  one shared config. AeroSpace isn't tracked here. On the Shopify Mac, Santa currently
-  blocks Hammerspoon (a signing-ID rule since the Dec 4, 2026 policy update), so it needs
-  an exception there first.
+- **Window management and app hotkeys: parked.** alt+u/i/o/p is the feature that matters
+  most, and whatever provides it has to stay lightweight and simple. `hammerspoon/` does it
+  today, but it isn't available on the work Mac right now, and moving tiling off AeroSpace is
+  on hold too. The options and the decision record are in my private notes, to revisit later.
 - **Neovim history.** `nvim/nvim` was merged from
   [jlumley/nvim](https://github.com/jlumley/nvim) (now archived) with `git subtree`, keeping
   its history. `git log -- nvim/nvim/<file>` stops at the merge commit; for earlier history
