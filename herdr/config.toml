@@ -84,34 +84,34 @@ omp = [
 ]
 
 # The Spaces panel can't be hidden in herdr 0.9.5, so it shows open to-dos instead of
-# workspaces. herdr-todos (dotfiles bin/) lays out an IMPORTANT and a QUICK list from
-# `t json` on up to 10 lines and reports each line n as tokens on workspace 1: td_h<n>
-# section header, td_b<n>/td_t<n> item text (bold = high priority), td_r<n>/td_y<n>/td_g<n>
-# due date in red (overdue/today), yellow (within 7 days) or dim, like `t ls`. Each line
-# sets one or two of them; rows without a value disappear. The first 6 of herdr's 16 rows,
-# above the to-dos, show what Spotify is playing, reported on workspace 1 by
-# herdr-now-playing (herdr/now-playing): np_h NOW PLAYING or PAUSED, np_t title, np_a
-# artist and np_l album, np_p elapsed and the played part of the progress bar (green),
-# np_r the rest of the bar and the duration (dark grey), with herdr's " · " between them as
-# the playhead, and np_gap a blank, twice, between Spotify and the to-dos.
+# workspaces, with what Spotify is playing above them. Both report tokens on workspace 1.
+# herdr-now-playing (herdr/now-playing) fills the first 6 of herdr's 16 rows: np_h NOW
+# PLAYING or PAUSED, np_t title, np_a artist and np_l album, np_p elapsed and the played
+# part of the progress bar (green), np_r the rest of the bar and the duration (dark grey),
+# with herdr's " · " between them as the playhead, and np_gap a blank, twice, before the
+# to-dos. herdr-todos (dotfiles bin/) fills the rest from `t json`: td_title the TODO
+# title, then an IMPORTANT and a QUICK list on up to 9 lines, each line n setting one or
+# two of td_h<n> section header (grey), td_b<n>/td_t<n> item text (bold = high priority),
+# td_r<n>/td_y<n>/td_g<n> due date in red (overdue/today), yellow (within 7 days) or dim,
+# like `t ls`. Rows without a value disappear.
 [ui.sidebar.spaces]
 rows = [
-  [{ token = "$np_h", fg = "#a7c080", bold = true, rules = [{ equals = "PAUSED", fg = "#859289" }] }],
+  [{ token = "$np_h", fg = "#a7c080", bold = true, rules = [{ contains = "PAUSED", fg = "#859289" }] }],
   [{ token = "$np_t", fg = "#d3c6aa", bold = true }],
   [{ token = "$np_a", fg = "#a7c080" }, { token = "$np_l", dim = true }],
   [{ token = "$np_p", fg = "#a7c080" }, { token = "$np_r", fg = "#56635f" }],
   ["$np_gap"],
   ["$np_gap"],
-  [{ token = "$td_h1", fg = "#a7c080", bold = true }, { token = "$td_b1", fg = "#d3c6aa", bold = true }, { token = "$td_t1", fg = "#d3c6aa" }, { token = "$td_r1", fg = "#e67e80", bold = true }, { token = "$td_y1", fg = "#dbbc7f" }, { token = "$td_g1", dim = true }],
-  [{ token = "$td_h2", fg = "#a7c080", bold = true }, { token = "$td_b2", fg = "#d3c6aa", bold = true }, { token = "$td_t2", fg = "#d3c6aa" }, { token = "$td_r2", fg = "#e67e80", bold = true }, { token = "$td_y2", fg = "#dbbc7f" }, { token = "$td_g2", dim = true }],
-  [{ token = "$td_h3", fg = "#a7c080", bold = true }, { token = "$td_b3", fg = "#d3c6aa", bold = true }, { token = "$td_t3", fg = "#d3c6aa" }, { token = "$td_r3", fg = "#e67e80", bold = true }, { token = "$td_y3", fg = "#dbbc7f" }, { token = "$td_g3", dim = true }],
-  [{ token = "$td_h4", fg = "#a7c080", bold = true }, { token = "$td_b4", fg = "#d3c6aa", bold = true }, { token = "$td_t4", fg = "#d3c6aa" }, { token = "$td_r4", fg = "#e67e80", bold = true }, { token = "$td_y4", fg = "#dbbc7f" }, { token = "$td_g4", dim = true }],
-  [{ token = "$td_h5", fg = "#a7c080", bold = true }, { token = "$td_b5", fg = "#d3c6aa", bold = true }, { token = "$td_t5", fg = "#d3c6aa" }, { token = "$td_r5", fg = "#e67e80", bold = true }, { token = "$td_y5", fg = "#dbbc7f" }, { token = "$td_g5", dim = true }],
-  [{ token = "$td_h6", fg = "#a7c080", bold = true }, { token = "$td_b6", fg = "#d3c6aa", bold = true }, { token = "$td_t6", fg = "#d3c6aa" }, { token = "$td_r6", fg = "#e67e80", bold = true }, { token = "$td_y6", fg = "#dbbc7f" }, { token = "$td_g6", dim = true }],
-  [{ token = "$td_h7", fg = "#a7c080", bold = true }, { token = "$td_b7", fg = "#d3c6aa", bold = true }, { token = "$td_t7", fg = "#d3c6aa" }, { token = "$td_r7", fg = "#e67e80", bold = true }, { token = "$td_y7", fg = "#dbbc7f" }, { token = "$td_g7", dim = true }],
-  [{ token = "$td_h8", fg = "#a7c080", bold = true }, { token = "$td_b8", fg = "#d3c6aa", bold = true }, { token = "$td_t8", fg = "#d3c6aa" }, { token = "$td_r8", fg = "#e67e80", bold = true }, { token = "$td_y8", fg = "#dbbc7f" }, { token = "$td_g8", dim = true }],
-  [{ token = "$td_h9", fg = "#a7c080", bold = true }, { token = "$td_b9", fg = "#d3c6aa", bold = true }, { token = "$td_t9", fg = "#d3c6aa" }, { token = "$td_r9", fg = "#e67e80", bold = true }, { token = "$td_y9", fg = "#dbbc7f" }, { token = "$td_g9", dim = true }],
-  [{ token = "$td_h10", fg = "#a7c080", bold = true }, { token = "$td_b10", fg = "#d3c6aa", bold = true }, { token = "$td_t10", fg = "#d3c6aa" }, { token = "$td_r10", fg = "#e67e80", bold = true }, { token = "$td_y10", fg = "#dbbc7f" }, { token = "$td_g10", dim = true }],
+  [{ token = "$td_title", fg = "#a7c080", bold = true }],
+  [{ token = "$td_h1", fg = "#859289", bold = true }, { token = "$td_b1", fg = "#d3c6aa", bold = true }, { token = "$td_t1", fg = "#d3c6aa" }, { token = "$td_r1", fg = "#e67e80", bold = true }, { token = "$td_y1", fg = "#dbbc7f" }, { token = "$td_g1", dim = true }],
+  [{ token = "$td_h2", fg = "#859289", bold = true }, { token = "$td_b2", fg = "#d3c6aa", bold = true }, { token = "$td_t2", fg = "#d3c6aa" }, { token = "$td_r2", fg = "#e67e80", bold = true }, { token = "$td_y2", fg = "#dbbc7f" }, { token = "$td_g2", dim = true }],
+  [{ token = "$td_h3", fg = "#859289", bold = true }, { token = "$td_b3", fg = "#d3c6aa", bold = true }, { token = "$td_t3", fg = "#d3c6aa" }, { token = "$td_r3", fg = "#e67e80", bold = true }, { token = "$td_y3", fg = "#dbbc7f" }, { token = "$td_g3", dim = true }],
+  [{ token = "$td_h4", fg = "#859289", bold = true }, { token = "$td_b4", fg = "#d3c6aa", bold = true }, { token = "$td_t4", fg = "#d3c6aa" }, { token = "$td_r4", fg = "#e67e80", bold = true }, { token = "$td_y4", fg = "#dbbc7f" }, { token = "$td_g4", dim = true }],
+  [{ token = "$td_h5", fg = "#859289", bold = true }, { token = "$td_b5", fg = "#d3c6aa", bold = true }, { token = "$td_t5", fg = "#d3c6aa" }, { token = "$td_r5", fg = "#e67e80", bold = true }, { token = "$td_y5", fg = "#dbbc7f" }, { token = "$td_g5", dim = true }],
+  [{ token = "$td_h6", fg = "#859289", bold = true }, { token = "$td_b6", fg = "#d3c6aa", bold = true }, { token = "$td_t6", fg = "#d3c6aa" }, { token = "$td_r6", fg = "#e67e80", bold = true }, { token = "$td_y6", fg = "#dbbc7f" }, { token = "$td_g6", dim = true }],
+  [{ token = "$td_h7", fg = "#859289", bold = true }, { token = "$td_b7", fg = "#d3c6aa", bold = true }, { token = "$td_t7", fg = "#d3c6aa" }, { token = "$td_r7", fg = "#e67e80", bold = true }, { token = "$td_y7", fg = "#dbbc7f" }, { token = "$td_g7", dim = true }],
+  [{ token = "$td_h8", fg = "#859289", bold = true }, { token = "$td_b8", fg = "#d3c6aa", bold = true }, { token = "$td_t8", fg = "#d3c6aa" }, { token = "$td_r8", fg = "#e67e80", bold = true }, { token = "$td_y8", fg = "#dbbc7f" }, { token = "$td_g8", dim = true }],
+  [{ token = "$td_h9", fg = "#859289", bold = true }, { token = "$td_b9", fg = "#d3c6aa", bold = true }, { token = "$td_t9", fg = "#d3c6aa" }, { token = "$td_r9", fg = "#e67e80", bold = true }, { token = "$td_y9", fg = "#dbbc7f" }, { token = "$td_g9", dim = true }],
 ]
 
 # Desktop notifications go through kitty to the OS notification centre.

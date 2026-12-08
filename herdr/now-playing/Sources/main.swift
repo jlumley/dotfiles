@@ -27,7 +27,9 @@ guard let workspaces = herdrJSON(herdr, ["workspace", "list"])?["workspaces"] as
 let width = sidebarTextWidth()
 let (played, remaining) = progress(min(playback.position, track.duration), track.duration, width: width)
 var tokens = [
-    "np_h": playback.state == .playing ? "NOW PLAYING" : "PAUSED",
+    // Herdr indents an entry's first row 2 columns less than the rest; two braille blanks
+    // line the title up with the TODO title and the rows below.
+    "np_h": "\u{2800}\u{2800}" + (playback.state == .playing ? "NOW PLAYING" : "PAUSED"),
     "np_t": clip(track.name, width),
     "np_p": played,
     "np_r": remaining,
