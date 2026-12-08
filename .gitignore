@@ -1,0 +1,2 @@
+# omp leaves an empty lock file next to config.yml after writing settings through the link.
+omp/config.yml.lock
