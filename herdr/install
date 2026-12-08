@@ -6,3 +6,11 @@ target=$HOME/.config/herdr/config.toml
 mkdir -p "$(dirname "$target")"
 [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
 ln -sf "$PWD/herdr/config.toml" "$target"
+
+# herdr-now-playing (macOS only) puts what Spotify is playing in herdr's sidebar: build it
+# and link it into ~/.local/bin for the sidebar's tab bar command entry.
+if [ "$(uname)" = Darwin ]; then
+  sh herdr/now-playing/build.sh &&
+    mkdir -p "$HOME/.local/bin" &&
+    ln -sf "$PWD/herdr/now-playing/bin/herdr-now-playing" "$HOME/.local/bin/herdr-now-playing"
+fi

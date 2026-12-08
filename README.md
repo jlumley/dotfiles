@@ -25,7 +25,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
-| `herdr` | `~/.config/herdr/config.toml` |
+| `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin` |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
@@ -43,7 +43,8 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
   `.bashrc` come from Shopify's tec agent.
 - Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3` from the Xcode
-  Command Line Tools; Debian: `apt install python3`).
+  Command Line Tools; Debian: `apt install python3`). `herdr-now-playing` needs `swiftc`,
+  also from the Command Line Tools.
 
 ## How the pieces fit
 
@@ -60,7 +61,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   terminal title.
 - **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
   instead of workspaces: an IMPORTANT list and a QUICK list (`t a … q` or `t q <id>`
-  marks a few-minute task), at most 10 items on 16 lines, long ones wrapped, due dates in
+  marks a few-minute task), at most 10 items on 10 lines, long ones wrapped, due dates in
   `t`'s colours. herdr runs `bin/herdr-todos` every 10s from a tab bar command entry; it
   reads `t json` and reports each line as tokens on workspace 1, which
   `[ui.sidebar.spaces]` renders. `prefix+t` opens `t` in a popup and refreshes on close.
@@ -68,6 +69,14 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   brain bank exists (this laptop), else `~/.local/share/t`, and creates them on first use,
   so the panel and `prefix+t` work on any machine after `./install`. The to-do data itself
   stays on each machine; it is not in this repo.
+- **Now playing in herdr's sidebar.** Above the to-dos, 4 rows show what the Spotify
+  desktop app is playing: NOW PLAYING or PAUSED, the title, artist · album, and elapsed
+  time, a progress bar (green for played, dark grey for the rest) and the duration, then
+  two blank rows before the to-dos. herdr runs `herdr-now-playing` (Swift, in
+  `herdr/now-playing`) every second from a tab bar command entry; it reads Spotify with
+  Apple events and reports the rows as tokens on workspace 1 that expire after 5s, so they
+  disappear when Spotify stops. It caches the current track's details in
+  `~/.local/state/herdr-now-playing`.
 
 ## dots
 

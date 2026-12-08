@@ -2,12 +2,12 @@
 """herdr-todos: show open to-dos from `t json` in herdr's Spaces panel.
 
 herdr runs this from a tab_bar_right command entry (herdr/config.toml), which repeats it
-every few seconds. It lays out an IMPORTANT and a QUICK list on up to 16 lines (at most
+every few seconds. It lays out an IMPORTANT and a QUICK list on up to 10 lines (at most
 10 items, long ones wrapped onto a second line) and reports each line as tokens on
 workspace 1: td_h<n> a section header, td_t<n>/td_b<n> item text (bold for high
 priority), and td_r<n>/td_y<n>/td_g<n> the due date in red (overdue or today), yellow
 (within 7 days) or dim (later), the colours `t ls` uses. [ui.sidebar.spaces] renders the
-16 lines. Prints nothing, so the tab bar entry stays empty. Does nothing without `t`.
+10 lines. Prints nothing, so the tab bar entry stays empty. Does nothing without `t`.
 """
 import argparse
 import datetime as dt
@@ -20,7 +20,7 @@ import unicodedata
 
 SOURCE = "user:todos"
 PREFIX = "td_"
-LINES = 16  # herdr allows 16 rows per sidebar layout; [ui.sidebar.spaces] defines 16
+LINES = 10  # herdr allows 16 rows per sidebar layout; the first 6 show what Spotify is playing
 MAX_ITEMS = 10
 QUICK_ITEMS = 3  # quick items shown when both lists are long; spare slots go to the other list
 BATCH = 16  # herdr accepts at most 16 token keys per report
