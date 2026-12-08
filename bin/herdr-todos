@@ -2,13 +2,13 @@
 """herdr-todos: show open to-dos from `t json` in herdr's Spaces panel.
 
 herdr runs this from a tab_bar_right command entry (herdr/config.toml), which repeats it
-every few seconds. Under a TODO title it lays out an IMPORTANT and a QUICK list on up to 9
-lines (at most 10 items, long ones wrapped onto a second line) and reports them as tokens
-on workspace 1: td_title the title, and per line td_h<n> a section header, td_t<n>/td_b<n>
-item text (bold for high priority), and td_r<n>/td_y<n>/td_g<n> the due date in red
-(overdue or today), yellow (within 7 days) or dim (later), the colours `t ls` uses.
-[ui.sidebar.spaces] renders the title and the 9 lines. Prints nothing, so the tab bar
-entry stays empty. Does nothing without `t`.
+every few seconds. Under a TODO title it lays out three lists on up to 9 lines: IMPORTANT
+(high priority, or due within a week), QUICK, and LATER for the rest, long items wrapped
+onto a second line. It reports them as tokens on workspace 1: td_title the title, and per
+line td_h<n> a section header, td_t<n>/td_b<n> item text (bold for high priority), and
+td_r<n>/td_y<n>/td_g<n> the due date in red (overdue or today), yellow (within 7 days) or
+dim (later), the colours `t ls` uses. [ui.sidebar.spaces] renders the title and the 9
+lines. Prints nothing, so the tab bar entry stays empty. Does nothing without `t`.
 """
 import argparse
 import datetime as dt
@@ -23,8 +23,8 @@ SOURCE = "user:todos"
 PREFIX = "td_"
 LINES = 9  # herdr allows 16 rows per sidebar layout; Spotify and the title take the first 7
 TITLE = "TODO"
-MAX_ITEMS = 10
-QUICK_ITEMS = 3  # quick items shown when both lists are long; spare slots go to the other list
+QUICK_ITEMS = 3  # quick items kept room for when IMPORTANT is long
+URGENT = {"overdue", "today", "soon"}  # due within a week: important whatever the priority
 BATCH = 16  # herdr accepts at most 16 token keys per report
 DUE_KIND = {"overdue": "r", "today": "r", "soon": "y", "later": "g"}
 MARK_PREFIX = {"/": "▸ ", "!": "⊘ "}  # in progress, blocked
@@ -107,16 +107,16 @@ def item_lines(item, today, width):
 
 
 def layout(items, today, width):
-    """Up to LINES lines: the IMPORTANT list, then the QUICK list."""
+    """Up to LINES lines: IMPORTANT (high priority, or due within a week), then QUICK, then
+    LATER (everything else), which gets whatever room is left."""
     if not items:
         return [[("g", "nothing open")]]
-    important = [i for i in items if not i["quick"]]
     quick = [i for i in items if i["quick"]]
-    n_quick = min(len(quick), max(QUICK_ITEMS, MAX_ITEMS - len(important)))
-    n_important = min(len(important), MAX_ITEMS - n_quick)
+    important = [i for i in items if not i["quick"] and (i["priority"] == "high" or i["urgency"] in URGENT)]
+    later = [i for i in items if not i["quick"] and i not in important]
 
-    def section(title, group, limit, budget):
-        if not group:
+    def section(title, group, budget, limit=None):
+        if not group or budget < 1:
             return []
         lines = [[("h", f"{title} · {len(group)}")]]
         for item in group[:limit]:
@@ -126,8 +126,11 @@ def layout(items, today, width):
             lines += more
         return lines
 
-    quick_lines = section("QUICK", quick, n_quick, LINES)
-    return section("IMPORTANT", important, n_important, LINES - len(quick_lines)) + quick_lines
+    reserved = len(section("QUICK", quick, LINES, QUICK_ITEMS))
+    important_lines = section("IMPORTANT", important, LINES - reserved)
+    quick_lines = section("QUICK", quick, LINES - len(important_lines))
+    later_lines = section("LATER", later, LINES - len(important_lines) - len(quick_lines))
+    return important_lines + quick_lines + later_lines
 
 
 def main():

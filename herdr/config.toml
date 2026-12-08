@@ -90,7 +90,7 @@ omp = [
 # part of the progress bar (green), np_r the rest of the bar and the duration (dark grey),
 # with herdr's " · " between them as the playhead, and np_gap a blank, twice, before the
 # to-dos. herdr-todos (dotfiles bin/) fills the rest from `t json`: td_title the TODO
-# title, then an IMPORTANT and a QUICK list on up to 9 lines, each line n setting one or
+# title, then IMPORTANT, QUICK and LATER lists on up to 9 lines, each line n setting one or
 # two of td_h<n> section header (grey), td_b<n>/td_t<n> item text (bold = high priority),
 # td_r<n>/td_y<n>/td_g<n> due date in red (overdue/today), yellow (within 7 days) or dim,
 # like `t ls`. Rows without a value disappear.
