@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""collie: a chief of staff for the coding agents in herdr.
+
+Collie is an omp session in its own herdr workspace, working from ~/.local/share/collie:
+AGENTS.md there is its role, MEMORY.md what it has learned. You ask it for things; it
+hands the work to your other agents, keeps track of it, and tells you how it went. This
+script is collie's toolkit, and the plumbing that wakes it up when there is news:
+
+- `collie send` and `collie spawn` hand work to an agent and open a task for it.
+- herdr runs `collie hook` when an agent's state changes (herdr-plugin.toml). When a
+  task's agent finishes its turn, gets blocked or goes away, the hook leaves a note.
+- herdr runs `collie tick` every 30s from a tab bar command entry (herdr/config.toml):
+  reminders that come due and checks whose output changes leave notes too.
+- Notes are files in ~/.local/state/collie/inbox. collie.ts, an omp extension, hands them
+  to collie's session as a message queued behind any turn in progress, so a note never
+  interrupts collie or mixes with what you are typing to it.
+
+Tasks, reminders and checks live in ~/.local/state/collie/state.json.
+"""
+import argparse
+import contextlib
+import datetime as dt
+import fcntl
+import hashlib
+import itertools
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+NAME = "collie"  # its herdr agent name and workspace label
+HOME = Path.home() / ".local/share/collie"
+STATE_DIR = Path.home() / ".local/state/collie"
+INBOX = STATE_DIR / "inbox"
+ORDER = {"blocked": 0, "done": 1, "working": 2, "unknown": 3, "idle": 4}  # who needs the user first
+TICK = 30  # seconds between ticks: interval_seconds of the tab bar entry
+CHECK_TIMEOUT = 20  # seconds a check command may run; the tab bar entry gives a tick 25
+MAX_REMIND = 7 * 86400
+MAX_CHECK = 24 * 3600
+_notes = itertools.count()
+
+
+class HerdrError(Exception):
+    def __init__(self, code, message):
+        super().__init__(f"{message} ({code})")
+        self.code = code
+
+
+def herdr(*args, timeout=30):
+    """Run a herdr CLI command: its JSON result, or HerdrError with herdr's error code."""
+    exe = os.environ.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
+    p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+    if p.returncode == 0:
+        return json.loads(p.stdout)["result"]
+    try:
+        error = json.loads(p.stderr)["error"]
+    except (ValueError, KeyError, TypeError):
+        error = {"code": "cli", "message": p.stderr.strip() or f"exit status {p.returncode}"}
+    raise HerdrError(error["code"], error["message"])
+
+
+def die(message):
+    sys.exit(f"collie: {message}")
+
+
+@contextlib.contextmanager
+def state():
+    """The state, locked against concurrent hooks and ticks; written back if it changed."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    path = STATE_DIR / "state.json"
+    with open(STATE_DIR / "state.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            data = {}
+        for key in ("tasks", "reminders", "checks"):
+            data.setdefault(key, [])
+        data.setdefault("seq", 0)
+        before = json.dumps(data, sort_keys=True)
+        yield data
+        if json.dumps(data, sort_keys=True) != before:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=2) + "\n")
+            os.replace(tmp, path)
+
+
+def new_id(data, prefix):
+    data["seq"] += 1
+    return f"{prefix}{data['seq']}"
+
+
+def note(text):
+    """Leave a note in collie's inbox, for collie.ts to deliver."""
+    INBOX.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time_ns()}-{os.getpid()}-{next(_notes)}"
+    tmp = INBOX / f".{name}"
+    tmp.write_text(f"[collie] {text}\n")
+    os.replace(tmp, INBOX / f"{name}.txt")
+
+
+def is_collie(record):
+    """Whether an agent or pane record is collie: by name, or by its folder, since herdr
+    drops agent names when its server restarts."""
+    if record.get("name") == NAME:
+        return True
+    cwd = record.get("foreground_cwd") or record.get("cwd")
+    return bool(cwd) and os.path.realpath(cwd) == os.path.realpath(HOME)
+
+
+def find_collie(agents):
+    """collie's agent record, named again if a herdr restart dropped its name; or None."""
+    for agent in sorted(agents, key=lambda a: a.get("name") != NAME):
+        if is_collie(agent):
+            if agent.get("name") != NAME:
+                herdr("agent", "rename", agent["pane_id"], NAME)
+            return {**agent, "name": NAME}
+    return None
+
+
+def title(agent):
+    """What an agent is working on: omp's session name (herdr-omp-task.ts), else its
+    terminal title."""
+    return (agent.get("tokens") or {}).get("task") or agent.get("terminal_title_stripped") or ""
+
+
+def summary(text, width=60):
+    line = " ".join(text.split())
+    return line if len(line) <= width else line[: width - 1].rstrip() + "…"
+
+
+def describe(task):
+    return f'{task["id"]} "{task["label"]}" ({task["agent"]}, tab "{task["tab"]}", {task["pane"]})'
+
+
+def span(seconds):
+    s = max(0, round(seconds))
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    if s < 86400:
+        h, m = divmod(s // 60, 60)
+        return f"{h}h{m:02d}m" if m else f"{h}h"
+    d, h = divmod(s // 3600, 24)
+    return f"{d}d{h}h" if h else f"{d}d"
+
+
+def clock(ts):
+    when = dt.datetime.fromtimestamp(ts)
+    return when.strftime("%H:%M" if when.date() == dt.date.today() else "%a %H:%M")
+
+
+def parse_duration(text):
+    """Seconds in a duration such as 90s, 30m, 2h or 1d2h; None if it isn't one."""
+    m = re.fullmatch(r"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", text.strip().lower())
+    if not m or not any(m.groups()):
+        return None
+    d, h, mins, s = (int(g or 0) for g in m.groups())
+    return ((d * 24 + h) * 60 + mins) * 60 + s
+
+
+def parse_when(text, now):
+    """The time a reminder is due: a duration from now, or a time of day (15:30, 3pm, 9:15am)
+    today, or tomorrow once it has passed; None if text is neither."""
+    seconds = parse_duration(text)
+    if seconds is not None:
+        return now + seconds
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*([ap]m)?", text.strip().lower())
+    if not m or not (m.group(2) or m.group(3)):
+        return None
+    hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half == "pm" else 0)
+    if hour > 23 or minute > 59:
+        return None
+    base = dt.datetime.fromtimestamp(now)
+    due = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if due <= base:
+        due += dt.timedelta(days=1)
+    return due.timestamp()
+
+
+def read_prompt(words):
+    if words:
+        text = " ".join(words)
+    elif sys.stdin.isatty():
+        die("give the prompt as arguments, or on stdin (a heredoc keeps quotes intact)")
+    else:
+        text = sys.stdin.read()
+    if not text.strip():
+        die("the prompt is empty")
+    return text.strip()
+
+
+def tail(output, lines=15, chars=1500):
+    text = "\n".join(output.splitlines()[-lines:])
+    return text if len(text) <= chars else "…" + text[-chars:]
+
+
+def indent(text):
+    return "\n".join(f"    {line}" for line in (text or "(no output)").splitlines())
+
+
+def within(path, root):
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+# --- starting and finding collie ---------------------------------------------------
+
+
+def ensure():
+    """collie's agent record, starting collie in its own workspace if it isn't running."""
+    snap = herdr("api", "snapshot")["snapshot"]
+    me = find_collie(snap["agents"])
+    if me:
+        return me
+    HOME.mkdir(parents=True, exist_ok=True)
+    # A shell left in collie's folder after its omp exited: start collie there again.
+    spare = [p["pane_id"] for p in snap["panes"] if not p.get("agent") and is_collie(p)]
+    for pane in spare:
+        try:
+            herdr("agent", "start", NAME, "--kind", "omp", "--pane", pane, "--timeout", "60000", timeout=90)
+            return herdr("agent", "get", NAME)["agent"]
+        except HerdrError:
+            continue  # not at its shell prompt
+    pane = herdr("workspace", "create", "--cwd", str(HOME), "--label", NAME, "--no-focus")["root_pane"]["pane_id"]
+    herdr("agent", "start", NAME, "--kind", "omp", "--pane", pane, "--timeout", "60000", timeout=90)
+    return herdr("agent", "get", NAME)["agent"]
+
+
+def cmd_open(args):
+    herdr("agent", "focus", ensure()["pane_id"])
+
+
+def cmd_popup(args):
+    pane = ensure()["pane_id"]
+    exe = os.environ.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
+    os.execvp(exe, [exe, "agent", "attach", pane])
+
+
+# --- the herd -------------------------------------------------------------------------
+
+
+def cmd_agents(args):
+    snap = herdr("api", "snapshot")["snapshot"]
+    tabs = {t["tab_id"]: t["label"] for t in snap["tabs"]}
+    with state() as data:
+        tasks = {t["pane"]: t["id"] for t in data["tasks"]}
+    lines = []
+    for a in sorted(snap["agents"], key=lambda a: ORDER.get(a["agent_status"], len(ORDER))):
+        if is_collie(a):
+            continue
+        extra = [f"name {a['name']}"] if a.get("name") else []
+        if a["pane_id"] in tasks:
+            extra.append(f"task {tasks[a['pane_id']]}")
+        if a["pane_id"] == snap.get("focused_pane_id"):
+            extra.append("the user is in this pane")
+        line = f'{a["pane_id"]}  {a["agent_status"]:<7}  {a["agent"]:<6}  tab "{tabs.get(a["tab_id"], "?")}"  {title(a)}  ({a.get("cwd") or "?"})'
+        lines.append(line + (f"  [{', '.join(extra)}]" if extra else ""))
+    print("\n".join(lines) if lines else "No agents are running besides you.")
+
+
+def send(target, prompt, label=None):
+    """Prompt an agent and open a task that follows it until it finishes its turn."""
+    agent = herdr("agent", "get", target)["agent"]
+    pane = agent["pane_id"]
+    if is_collie(agent):
+        die("that's you; send the work to another agent")
+    if agent["agent_status"] == "blocked":
+        die(
+            f"{pane} is blocked on an approval or a question. Read it "
+            f"(herdr agent read {pane} --source recent-unwrapped --lines 60) and ask the user how to answer."
+        )
+    tab = herdr("tab", "get", agent["tab_id"])["tab"]["label"]
+    with state() as data:
+        replaced = [t["id"] for t in data["tasks"] if t["terminal"] == agent["terminal_id"]]
+        data["tasks"] = [t for t in data["tasks"] if t["terminal"] != agent["terminal_id"]]
+        task = {
+            "id": new_id(data, "t"),
+            "label": label or summary(prompt),
+            "pane": pane,
+            "terminal": agent["terminal_id"],
+            "agent": agent["agent"],
+            "tab": tab,
+            "state": "sent",
+            "since": int(time.time()),
+        }
+        data["tasks"].append(task)
+    head = describe(task) + (f", replacing {', '.join(replaced)}" if replaced else "")
+    try:
+        result = herdr(
+            "agent", "prompt", pane, prompt,
+            "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000",
+            timeout=45,
+        )
+    except HerdrError as e:
+        if e.code in ("timeout", "agent_prompt_stalled"):
+            print(
+                f"{head}: sent, but it hasn't started a turn. Read it before sending again "
+                f"(herdr agent read {pane} --source recent-unwrapped --lines 40)."
+            )
+            return
+        with state() as data:
+            data["tasks"] = [t for t in data["tasks"] if t["id"] != task["id"]]
+        die(f"couldn't send to {pane}: {e}")
+    status = result["agent"]["agent_status"]
+    with state() as data:
+        for t in data["tasks"]:
+            if t["id"] == task["id"] and t["state"] == "sent":
+                t["state"] = status
+    if status == "blocked":
+        print(f"{head}: sent; it is already blocked on an approval or a question.")
+    else:
+        busy = " It was already busy, so this joins its current turn." if agent["agent_status"] == "working" else ""
+        print(f"{head}: working.{busy} You'll get a [collie] note when it finishes or needs you.")
+
+
+def cmd_send(args):
+    send(args.target, read_prompt(args.prompt), args.label)
+
+
+def pick_workspace(snap, cwd):
+    """Where a new agent's tab goes: the workspace that already has a pane in that project,
+    else the user's first workspace; never collie's own. None if there is none."""
+    mine = {p["workspace_id"] for p in snap["panes"] if is_collie(p)}
+    mine |= {w["workspace_id"] for w in snap["workspaces"] if w["label"] == NAME}
+    if cwd:
+        for p in snap["panes"]:
+            pane_cwd = p.get("foreground_cwd") or p.get("cwd")
+            if p["workspace_id"] not in mine and pane_cwd and within(os.path.realpath(pane_cwd), cwd):
+                return p["workspace_id"]
+    others = sorted((w for w in snap["workspaces"] if w["workspace_id"] not in mine), key=lambda w: w["number"])
+    return others[0]["workspace_id"] if others else None
+
+
+def cmd_spawn(args):
+    prompt = read_prompt(args.prompt)
+    cwd = os.path.realpath(os.path.expanduser(args.cwd)) if args.cwd else None
+    at = ["--cwd", cwd] if cwd else []
+    if args.worktree:
+        if not cwd:
+            die("--worktree needs --cwd: the repository to branch from")
+        created = herdr("worktree", "create", *at, "--branch", args.worktree, "--label", args.name, "--no-focus")
+    else:
+        workspace = pick_workspace(herdr("api", "snapshot")["snapshot"], cwd)
+        if workspace:
+            created = herdr("tab", "create", "--workspace", workspace, *at, "--label", args.name, "--no-focus")
+        else:
+            created = herdr("workspace", "create", *at, "--label", args.name, "--no-focus")
+    pane = created["root_pane"]["pane_id"]
+    try:
+        herdr("agent", "start", args.name, "--kind", args.kind, "--pane", pane, "--timeout", "60000", timeout=90)
+    except HerdrError as e:
+        if e.code == "agent_not_ready":
+            die(
+                f"{args.name} started in {pane} but is stuck on a startup prompt, such as trusting "
+                f"the folder. Ask the user to answer it in that pane, then `collie send {args.name}`."
+            )
+        die(f"couldn't start {args.kind} in {pane}: {e}")
+    send(args.name, prompt, args.label)
+
+
+# --- tasks, reminders, checks -----------------------------------------------------------
+
+
+def cmd_tasks(args):
+    now = time.time()
+    with state() as data:
+        lines = [f"{describe(t)}: {t['state']} for {span(now - t['since'])}" for t in data["tasks"]]
+        lines += [f"{r['id']} reminder at {clock(r['due'])}, in {span(r['due'] - now)}: {r['text']}" for r in data["reminders"]]
+        for c in data["checks"]:
+            until = ", until it succeeds" if c["until_ok"] else ""
+            lines.append(
+                f'{c["id"]} check "{c["label"]}" every {span(c["every"])} until {clock(c["until"])}{until}; '
+                f'last exit {c["exit"]}: {c["command"]}'
+            )
+    waiting = len(list(INBOX.glob("*.txt"))) if INBOX.exists() else 0
+    if waiting:
+        lines.append(f"{waiting} note(s) not yet delivered")
+    print("\n".join(lines) or "Nothing open.")
+
+
+def cmd_remind(args):
+    now = time.time()
+    due = parse_when(args.when, now)
+    if due is None:
+        die(f"can't read {args.when!r}: use a duration (30m, 2h, 1d2h) or a time (15:30, 3pm)")
+    if due - now > MAX_REMIND:
+        die("reminders go up to a week ahead")
+    text = " ".join(args.text)
+    with state() as data:
+        reminder = {"id": new_id(data, "r"), "due": int(due), "text": text}
+        data["reminders"].append(reminder)
+    print(f"{reminder['id']}: reminder at {clock(due)}, in {span(due - now)}: {text}")
+
+
+def run_check(command, cwd):
+    """(exit status, output) of a check command. It runs in a login shell, so it finds the
+    tools an interactive shell would; ticks run with herdr's environment."""
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    p = subprocess.Popen(
+        [shell, "-lc", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True,
+    )
+    try:
+        output, _ = p.communicate(timeout=CHECK_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)  # the shell and whatever it started
+        p.communicate()
+        return -1, f"(timed out after {CHECK_TIMEOUT}s)"
+    return p.returncode, output.strip()
+
+
+def digest(code, output):
+    return hashlib.sha256(f"{code}\n{output}".encode()).hexdigest()[:16]
+
+
+def cmd_check(args):
+    every, lasting = parse_duration(args.every), parse_duration(args.lasting)
+    if not every or not lasting:
+        die("--every and --for take durations such as 90s, 2m, 6h")
+    every, lasting = max(every, TICK), min(lasting, MAX_CHECK)
+    command = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
+    cwd = os.path.realpath(os.path.expanduser(args.cwd)) if args.cwd else os.getcwd()
+    code, output = run_check(command, cwd)
+    now_output = f"Now it exits {code}:\n{indent(tail(output))}"
+    if args.until_ok and code == 0:
+        print(f"{now_output}\nIt already succeeds, so there is nothing to wait for.")
+        return
+    now = time.time()
+    with state() as data:
+        check = {
+            "id": new_id(data, "c"), "label": args.label, "command": command, "cwd": cwd,
+            "every": every, "until": int(now + lasting), "until_ok": args.until_ok,
+            "next": int(now + every), "exit": code, "digest": digest(code, output),
+        }
+        data["checks"].append(check)
+    goal = "it succeeds" if args.until_ok else "its output changes"
+    print(f'{check["id"]}: checking "{args.label}" every {span(every)} until {clock(check["until"])}; '
+          f"you'll get a note when {goal}.\n{now_output}")
+
+
+def cmd_forget(args):
+    ids = set(args.ids)
+    with state() as data:
+        found = {x["id"] for key in ("tasks", "reminders", "checks") for x in data[key] if x["id"] in ids}
+        for key in ("tasks", "reminders", "checks"):
+            data[key] = [x for x in data[key] if x["id"] not in ids]
+    print(f"Forgot {', '.join(sorted(found))}." if found else "Nothing to forget.")
+    if ids - found:
+        die(f"no task, reminder or check {', '.join(sorted(ids - found))}")
+
+
+def cmd_note(args):
+    text = " ".join(args.text)
+    pane = os.environ.get("HERDR_PANE_ID")
+    note(f"from {pane}: {text}" if pane else text)
+
+
+# --- what herdr runs ------------------------------------------------------------------
+
+
+def task_for(data, event):
+    """The open task an event is about, if any."""
+    for task in data["tasks"]:
+        if task["pane"] == event["pane_id"]:
+            return task
+    # A pane moved to another workspace gets a new id, but keeps its terminal.
+    if event["type"] == "pane_agent_status_changed":
+        try:
+            terminal = herdr("pane", "get", event["pane_id"])["pane"]["terminal_id"]
+        except HerdrError:
+            return None
+        for task in data["tasks"]:
+            if task["terminal"] == terminal:
+                task["pane"] = event["pane_id"]
+                return task
+    return None
+
+
+def follow(data, task, event):
+    """Move a task along with its agent's state, leaving a note when collie should know."""
+    kind = event["type"]
+    if kind == "pane_closed" or (kind == "pane_agent_detected" and not event.get("agent")):
+        gone = "its pane was closed" if kind == "pane_closed" else "its agent stopped running"
+        note(f"{describe(task)} is gone: {gone}.")
+        data["tasks"].remove(task)
+        return
+    if kind != "pane_agent_status_changed":
+        return
+    status = event["agent_status"]
+    if status == "working":
+        task["state"] = "working"
+    elif status == "blocked":
+        if task["state"] != "blocked":
+            note(f"{describe(task)} is blocked: it is waiting on an approval or a question.")
+        task["state"] = "blocked"
+    elif status in ("idle", "done") and task["state"] in ("working", "blocked"):
+        note(f"{describe(task)} finished its turn.")
+        data["tasks"].remove(task)
+
+
+def cmd_hook(args):
+    event = json.loads(os.environ["HERDR_PLUGIN_EVENT_JSON"])["data"]
+    with state() as data:
+        task = task_for(data, event) if data["tasks"] else None
+        if task:
+            follow(data, task, event)
+
+
+def cmd_tick(args):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "tick.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return  # a tick from another client, or one waiting on a slow check
+        now = time.time()
+        with state() as data:
+            for r in [r for r in data["reminders"] if r["due"] <= now]:
+                note(f"{r['id']} reminder: {r['text']}")
+                data["reminders"].remove(r)
+            for c in [c for c in data["checks"] if c["until"] <= now]:
+                note(f'{c["id"]} check "{c["label"]}" has run its course and stopped; last exit {c["exit"]}.')
+                data["checks"].remove(c)
+            due = [dict(c) for c in data["checks"] if c["next"] <= now]
+            for c in data["checks"]:
+                if c["next"] <= now:
+                    c["next"] = int(now + c["every"])
+        if not due:
+            return
+        # Run outside the state lock: hooks shouldn't wait on a slow check.
+        with ThreadPoolExecutor(max_workers=len(due)) as pool:
+            results = list(pool.map(lambda c: run_check(c["command"], c["cwd"]), due))
+        with state() as data:
+            checks = {c["id"]: c for c in data["checks"]}
+            for ran, (code, output) in zip(due, results):
+                c = checks.get(ran["id"])
+                if not c:
+                    continue  # forgotten while it ran
+                changed = digest(code, output) != c["digest"]
+                c["digest"], c["exit"] = digest(code, output), code
+                if c["until_ok"] and code == 0:
+                    note(f'{c["id"]} check "{c["label"]}" succeeded:\n{indent(tail(output))}')
+                    data["checks"].remove(c)
+                elif changed:
+                    note(f'{c["id"]} check "{c["label"]}" changed, exit {code}:\n{indent(tail(output))}')
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="collie",
+        description="Collie, a chief of staff for the agents in herdr. With no command: start collie if "
+        "it isn't running, then switch to it.",
+    )
+    sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
+    sub.add_parser("open", help="start collie if it isn't running, then switch to it")
+    sub.add_parser("popup", help="start collie if needed and attach to it here (prefix+a); ctrl+b q leaves")
+    sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
+
+    p = sub.add_parser("send", help="hand work to an agent and open a task that follows it")
+    p.add_argument("target", help="agent name or pane id, such as w1:p3")
+    p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
+    p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
+
+    p = sub.add_parser("spawn", help="start an agent in a new tab, then send it work")
+    p.add_argument("name", help="its herdr agent name, unique: [a-z][a-z0-9_-]{0,31}")
+    p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
+    p.add_argument("--cwd", metavar="DIR", help="the project folder (default: herdr's)")
+    p.add_argument("--kind", default="omp", help="agent to run: omp (default), claude, codex, ...")
+    p.add_argument("--worktree", metavar="BRANCH", help="work on BRANCH in a new git worktree of --cwd, in its own workspace")
+    p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
+
+    sub.add_parser("tasks", help="open tasks, reminders and checks")
+
+    p = sub.add_parser("remind", help="get a note later")
+    p.add_argument("when", help="a duration (30m, 2h, 1d2h) or a time today or tomorrow (15:30, 3pm)")
+    p.add_argument("text", nargs="+")
+
+    p = sub.add_parser("check", help="run a command every so often and get a note when its output changes")
+    p.add_argument("label")
+    p.add_argument("command", nargs="+", help="after --: the command, run by your login shell")
+    p.add_argument("--every", default="2m", help="how often (default 2m, at least 30s)")
+    p.add_argument("--for", dest="lasting", default="6h", help="how long to keep checking (default 6h, at most 24h)")
+    p.add_argument("--until-ok", action="store_true", help="stop, with a note, the first time it exits 0")
+    p.add_argument("--cwd", metavar="DIR", help="where to run it (default: here)")
+
+    p = sub.add_parser("forget", help="drop tasks, reminders or checks by id (t1, r2, c3)")
+    p.add_argument("ids", nargs="+")
+
+    p = sub.add_parser("note", help="leave collie a note: for other agents and scripts")
+    p.add_argument("text", nargs="+")
+
+    sub.add_parser("hook", help="(herdr runs this on agent events)")
+    sub.add_parser("tick", help="(herdr runs this every 30s)")
+
+    # Older argparse (Python 3.9's, for one) leaves prompt words that follow an option
+    # (send w1:p3 --as flaky fix the test) unparsed; they are still the prompt.
+    args, extra = parser.parse_known_args()
+    if extra and args.cmd in ("send", "spawn") and not any(word.startswith("-") for word in extra):
+        args.prompt += extra
+    elif extra:
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    commands = {
+        "open": cmd_open, "popup": cmd_popup, "agents": cmd_agents, "send": cmd_send,
+        "spawn": cmd_spawn, "tasks": cmd_tasks, "remind": cmd_remind, "check": cmd_check,
+        "forget": cmd_forget, "note": cmd_note, "hook": cmd_hook, "tick": cmd_tick,
+    }
+    try:
+        commands[args.cmd or "open"](args)
+    except HerdrError as e:
+        die(str(e))
+
+
+if __name__ == "__main__":
+    main()

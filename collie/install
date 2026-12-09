@@ -1,0 +1,24 @@
+#!/bin/bash
+# Install collie, a chief of staff for the agents in herdr. Run from the repo root, as
+# ../install does. collie/collie goes on PATH. collie's folder, ~/.local/share/collie, gets
+# its role (AGENTS.md, linked) and a MEMORY.md of its own that stays on this machine.
+# collie.ts joins omp's extensions, to hand collie its notes. herdr links this folder as a
+# plugin (herdr-plugin.toml), so agent state changes reach `collie hook`; herdr/config.toml
+# binds prefix+a to collie and runs `collie tick`.
+
+link() {
+  local source=$1 target=$2
+  mkdir -p "$(dirname "$target")"
+  [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+  ln -sf "$PWD/$source" "$target"
+}
+
+link collie/collie "$HOME/.local/bin/collie"
+link collie/AGENTS.md "$HOME/.local/share/collie/AGENTS.md"
+link collie/collie.ts "$HOME/.omp/agent/extensions/collie.ts"
+[ -e "$HOME/.local/share/collie/MEMORY.md" ] || cp collie/MEMORY.md "$HOME/.local/share/collie/MEMORY.md"
+
+# herdr keeps linked plugins per user, for every session, running or not.
+if command -v herdr >/dev/null && ! herdr plugin list | grep -q 'jlumley\.collie'; then
+  herdr plugin link "$PWD/collie" >/dev/null
+fi
