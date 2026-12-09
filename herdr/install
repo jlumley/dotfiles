@@ -14,3 +14,16 @@ if [ "$(uname)" = Darwin ]; then
     mkdir -p "$HOME/.local/bin" &&
     ln -sf "$PWD/herdr/now-playing/bin/herdr-now-playing" "$HOME/.local/bin/herdr-now-playing"
 fi
+
+# macOS: run the herdr server as a LaunchAgent; the plist says why. Loaded here once; it is
+# also loaded at every login. A changed plist takes effect at the next login, because
+# reloading the agent now would stop the server and every pane in it.
+if [ "$(uname)" = Darwin ]; then
+  agent=com.jlumley.herdr-server
+  plist=$HOME/Library/LaunchAgents/$agent.plist
+  mkdir -p "$(dirname "$plist")"
+  # A copy, not a symlink: launchd reads the file in place.
+  cp "herdr/$agent.plist" "$plist"
+  launchctl print "gui/$(id -u)/$agent" >/dev/null 2>&1 ||
+    launchctl bootstrap "gui/$(id -u)" "$plist"
+fi
