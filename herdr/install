@@ -14,3 +14,6 @@ if [ "$(uname)" = Darwin ]; then
     mkdir -p "$HOME/.local/bin" &&
     ln -sf "$PWD/herdr/now-playing/bin/herdr-now-playing" "$HOME/.local/bin/herdr-now-playing"
 fi
+
+# Apply the config to a herdr server that is already running.
+bash herdr/reload
