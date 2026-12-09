@@ -1,0 +1,13 @@
+#!/bin/bash
+# Reload config.toml in a running herdr server. The server keeps the config it started
+# with, so without this a pulled or reinstalled config (sidebar rows, tab bar commands)
+# only takes effect after herdr restarts. Run by herdr/install and `dots pull`.
+
+command -v herdr >/dev/null || exit 0
+herdr status server 2>/dev/null | grep -qx 'status: running' || exit 0
+
+reply=$(herdr server reload-config 2>&1)
+case $reply in
+  *'"status":"applied"'*) ;;
+  *) echo "herdr: config reload failed: $reply" >&2; exit 1 ;;
+esac

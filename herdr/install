@@ -27,3 +27,6 @@ if [ "$(uname)" = Darwin ]; then
   launchctl print "gui/$(id -u)/$agent" >/dev/null 2>&1 ||
     launchctl bootstrap "gui/$(id -u)" "$plist"
 fi
+
+# Apply the config to a herdr server that is already running.
+bash herdr/reload
