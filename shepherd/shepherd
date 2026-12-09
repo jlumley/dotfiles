@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""collie: a chief of staff for the coding agents in herdr.
+"""shepherd: a chief of staff for the coding agents in herdr.
 
-Collie is an omp session in its own herdr workspace, working from ~/.local/share/collie:
-AGENTS.md there is its role, MEMORY.md what it has learned. You ask it for things; it
-hands the work to your other agents, keeps track of it, and tells you how it went. This
-script is collie's toolkit, and the plumbing that wakes it up when there is news:
+Shepherd is an omp session in its own herdr workspace, working from
+~/.local/share/shepherd: AGENTS.md there is its role, MEMORY.md what it has learned. You
+ask it for things; it hands the work to your other agents, keeps track of it, and tells
+you how it went. This script is shepherd's toolkit, and the plumbing that wakes it up
+when there is news:
 
-- `collie send` and `collie spawn` hand work to an agent and open a task for it.
-- herdr runs `collie hook` when an agent's state changes (herdr-plugin.toml). When a
+- `shepherd send` and `shepherd spawn` hand work to an agent and open a task for it.
+- herdr runs `shepherd hook` when an agent's state changes (herdr-plugin.toml). When a
   task's agent finishes its turn, gets blocked or goes away, the hook leaves a note.
-- herdr runs `collie tick` every 30s from a tab bar command entry (herdr/config.toml):
+- herdr runs `shepherd tick` every 30s from a tab bar command entry (herdr/config.toml):
   reminders that come due and checks whose output changes leave notes too.
-- Notes are files in ~/.local/state/collie/inbox. collie.ts, an omp extension, hands them
-  to collie's session as a message queued behind any turn in progress, so a note never
-  interrupts collie or mixes with what you are typing to it.
+- Notes are files in ~/.local/state/shepherd/inbox. shepherd.ts, an omp extension, hands
+  them to shepherd's session as a message queued behind any turn in progress, so a note
+  never interrupts shepherd or mixes with what you are typing to it.
 
-Tasks, reminders and checks live in ~/.local/state/collie/state.json.
+Tasks, reminders and checks live in ~/.local/state/shepherd/state.json.
 """
 import argparse
 import contextlib
@@ -35,9 +36,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-NAME = "collie"  # its herdr agent name and workspace label
-HOME = Path.home() / ".local/share/collie"
-STATE_DIR = Path.home() / ".local/state/collie"
+NAME = "shepherd"  # its herdr agent name and workspace label
+HOME = Path.home() / ".local/share/shepherd"
+STATE_DIR = Path.home() / ".local/state/shepherd"
 INBOX = STATE_DIR / "inbox"
 ORDER = {"blocked": 0, "done": 1, "working": 2, "unknown": 3, "idle": 4}  # who needs the user first
 TICK = 30  # seconds between ticks: interval_seconds of the tab bar entry
@@ -67,7 +68,7 @@ def herdr(*args, timeout=30):
 
 
 def die(message):
-    sys.exit(f"collie: {message}")
+    sys.exit(f"shepherd: {message}")
 
 
 @contextlib.contextmanager
@@ -98,16 +99,16 @@ def new_id(data, prefix):
 
 
 def note(text):
-    """Leave a note in collie's inbox, for collie.ts to deliver."""
+    """Leave a note in shepherd's inbox, for shepherd.ts to deliver."""
     INBOX.mkdir(parents=True, exist_ok=True)
     name = f"{time.time_ns()}-{os.getpid()}-{next(_notes)}"
     tmp = INBOX / f".{name}"
-    tmp.write_text(f"[collie] {text}\n")
+    tmp.write_text(f"[shepherd] {text}\n")
     os.replace(tmp, INBOX / f"{name}.txt")
 
 
-def is_collie(record):
-    """Whether an agent or pane record is collie: by name, or by its folder, since herdr
+def is_shepherd(record):
+    """Whether an agent or pane record is shepherd: by name, or by its folder, since herdr
     drops agent names when its server restarts."""
     if record.get("name") == NAME:
         return True
@@ -115,10 +116,10 @@ def is_collie(record):
     return bool(cwd) and os.path.realpath(cwd) == os.path.realpath(HOME)
 
 
-def find_collie(agents):
-    """collie's agent record, named again if a herdr restart dropped its name; or None."""
+def find_shepherd(agents):
+    """shepherd's agent record, named again if a herdr restart dropped its name; or None."""
     for agent in sorted(agents, key=lambda a: a.get("name") != NAME):
-        if is_collie(agent):
+        if is_shepherd(agent):
             if agent.get("name") != NAME:
                 herdr("agent", "rename", agent["pane_id"], NAME)
             return {**agent, "name": NAME}
@@ -215,18 +216,18 @@ def within(path, root):
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
-# --- starting and finding collie ---------------------------------------------------
+# --- starting and finding shepherd ---------------------------------------------------
 
 
 def ensure():
-    """collie's agent record, starting collie in its own workspace if it isn't running."""
+    """shepherd's agent record, starting shepherd in its own workspace if it isn't running."""
     snap = herdr("api", "snapshot")["snapshot"]
-    me = find_collie(snap["agents"])
+    me = find_shepherd(snap["agents"])
     if me:
         return me
     HOME.mkdir(parents=True, exist_ok=True)
-    # A shell left in collie's folder after its omp exited: start collie there again.
-    spare = [p["pane_id"] for p in snap["panes"] if not p.get("agent") and is_collie(p)]
+    # A shell left in shepherd's folder after its omp exited: start shepherd there again.
+    spare = [p["pane_id"] for p in snap["panes"] if not p.get("agent") and is_shepherd(p)]
     for pane in spare:
         try:
             herdr("agent", "start", NAME, "--kind", "omp", "--pane", pane, "--timeout", "60000", timeout=90)
@@ -258,7 +259,7 @@ def cmd_agents(args):
         tasks = {t["pane"]: t["id"] for t in data["tasks"]}
     lines = []
     for a in sorted(snap["agents"], key=lambda a: ORDER.get(a["agent_status"], len(ORDER))):
-        if is_collie(a):
+        if is_shepherd(a):
             continue
         extra = [f"name {a['name']}"] if a.get("name") else []
         if a["pane_id"] in tasks:
@@ -274,7 +275,7 @@ def send(target, prompt, label=None):
     """Prompt an agent and open a task that follows it until it finishes its turn."""
     agent = herdr("agent", "get", target)["agent"]
     pane = agent["pane_id"]
-    if is_collie(agent):
+    if is_shepherd(agent):
         die("that's you; send the work to another agent")
     if agent["agent_status"] == "blocked":
         die(
@@ -322,7 +323,7 @@ def send(target, prompt, label=None):
         print(f"{head}: sent; it is already blocked on an approval or a question.")
     else:
         busy = " It was already busy, so this joins its current turn." if agent["agent_status"] == "working" else ""
-        print(f"{head}: working.{busy} You'll get a [collie] note when it finishes or needs you.")
+        print(f"{head}: working.{busy} You'll get a [shepherd] note when it finishes or needs you.")
 
 
 def cmd_send(args):
@@ -331,8 +332,8 @@ def cmd_send(args):
 
 def pick_workspace(snap, cwd):
     """Where a new agent's tab goes: the workspace that already has a pane in that project,
-    else the user's first workspace; never collie's own. None if there is none."""
-    mine = {p["workspace_id"] for p in snap["panes"] if is_collie(p)}
+    else the user's first workspace; never shepherd's own. None if there is none."""
+    mine = {p["workspace_id"] for p in snap["panes"] if is_shepherd(p)}
     mine |= {w["workspace_id"] for w in snap["workspaces"] if w["label"] == NAME}
     if cwd:
         for p in snap["panes"]:
@@ -364,7 +365,7 @@ def cmd_spawn(args):
         if e.code == "agent_not_ready":
             die(
                 f"{args.name} started in {pane} but is stuck on a startup prompt, such as trusting "
-                f"the folder. Ask the user to answer it in that pane, then `collie send {args.name}`."
+                f"the folder. Ask the user to answer it in that pane, then `shepherd send {args.name}`."
             )
         die(f"couldn't start {args.kind} in {pane}: {e}")
     send(args.name, prompt, args.label)
@@ -489,7 +490,7 @@ def task_for(data, event):
 
 
 def follow(data, task, event):
-    """Move a task along with its agent's state, leaving a note when collie should know."""
+    """Move a task along with its agent's state, leaving a note when shepherd should know."""
     kind = event["type"]
     if kind == "pane_closed" or (kind == "pane_agent_detected" and not event.get("agent")):
         gone = "its pane was closed" if kind == "pane_closed" else "its agent stopped running"
@@ -559,13 +560,13 @@ def cmd_tick(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="collie",
-        description="Collie, a chief of staff for the agents in herdr. With no command: start collie if "
+        prog="shepherd",
+        description="Shepherd, a chief of staff for the agents in herdr. With no command: start shepherd if "
         "it isn't running, then switch to it.",
     )
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
-    sub.add_parser("open", help="start collie if it isn't running, then switch to it")
-    sub.add_parser("popup", help="start collie if needed and attach to it here (prefix+a); ctrl+b q leaves")
+    sub.add_parser("open", help="start shepherd if it isn't running, then switch to it")
+    sub.add_parser("popup", help="start shepherd if needed and attach to it here (prefix+a); ctrl+b q leaves")
     sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
 
     p = sub.add_parser("send", help="hand work to an agent and open a task that follows it")
@@ -598,7 +599,7 @@ def main():
     p = sub.add_parser("forget", help="drop tasks, reminders or checks by id (t1, r2, c3)")
     p.add_argument("ids", nargs="+")
 
-    p = sub.add_parser("note", help="leave collie a note: for other agents and scripts")
+    p = sub.add_parser("note", help="leave shepherd a note: for other agents and scripts")
     p.add_argument("text", nargs="+")
 
     sub.add_parser("hook", help="(herdr runs this on agent events)")

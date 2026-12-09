@@ -1,0 +1,25 @@
+#!/bin/bash
+# Install shepherd, a chief of staff for the agents in herdr. Run from the repo root, as
+# ../install does. shepherd/shepherd goes on PATH. shepherd's folder,
+# ~/.local/share/shepherd, gets its role (AGENTS.md, linked) and a MEMORY.md of its own
+# that stays on this machine. shepherd.ts joins omp's extensions, to hand shepherd its
+# notes. herdr links this folder as a plugin (herdr-plugin.toml), so agent state changes
+# reach `shepherd hook`; herdr/config.toml binds prefix+a to shepherd and runs
+# `shepherd tick`.
+
+link() {
+  local source=$1 target=$2
+  mkdir -p "$(dirname "$target")"
+  [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+  ln -sf "$PWD/$source" "$target"
+}
+
+link shepherd/shepherd "$HOME/.local/bin/shepherd"
+link shepherd/AGENTS.md "$HOME/.local/share/shepherd/AGENTS.md"
+link shepherd/shepherd.ts "$HOME/.omp/agent/extensions/shepherd.ts"
+[ -e "$HOME/.local/share/shepherd/MEMORY.md" ] || cp shepherd/MEMORY.md "$HOME/.local/share/shepherd/MEMORY.md"
+
+# herdr keeps linked plugins per user, for every session, running or not.
+if command -v herdr >/dev/null && ! herdr plugin list | grep -q 'jlumley\.shepherd'; then
+  herdr plugin link "$PWD/shepherd" >/dev/null
+fi
