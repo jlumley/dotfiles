@@ -31,7 +31,12 @@ case "${1:-status}" in
     push
     ;;
   push) push ;;
-  pull) git -C "$repo" pull -q --ff-only && echo "up to date" ;;
+  pull)
+    git -C "$repo" pull -q --ff-only
+    # A running herdr server keeps the config it started with; apply the pulled one.
+    "$repo/herdr/reload"
+    echo "up to date"
+    ;;
   -h | --help | help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
