@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The herdr server for this login, started by launchd (herdr/install loads it on macOS).
+
+  Why not let kitty start it: macOS's Local Network privacy charges a process's network
+  use to the app that started it. A server started from kitty belongs to that kitty
+  window, and outlives it. Once the window is gone, every pane's local-network connections
+  are dropped ("No route to host"), even with kitty allowed. Only Apple's own tools, such
+  as ssh and curl, still get through. Started by launchd, the server is charged to herdr
+  itself: allow "herdr" once when macOS asks (again after a herdr upgrade).
+
+  No KeepAlive: a second `herdr server` exits at once with "already running", so launchd
+  would retry it forever whenever another server is up. bin/herdr-attach, which kitty runs
+  in every window, starts this agent again if it has stopped.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jlumley.herdr-server</string>
+  <!-- A login shell, so the server (and its panes) get Homebrew's PATH, as from kitty. -->
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>exec herdr server</string>
+  </array>
+  <!-- kitty sets LANG for what it starts; launchd sets none. -->
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LANG</key>
+    <string>en_CA.UTF-8</string>
+  </dict>
+  <!-- The GUI login session, so panes keep Keychain access (herdr's troubleshooting docs). -->
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>

@@ -24,12 +24,12 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `bash` | `~/.bashrc` |
 | `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
-| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr |
-| `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`; reloads the config in a running herdr server (`herdr/reload`) |
+| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
+| `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
-| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos` |
+| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 
 ### Not installed by `./install`
 
@@ -88,6 +88,35 @@ dots                      # branch, unpushed commits and uncommitted files
 dots commit "message"     # commit everything that changed, then push
 dots push                 # push unpushed commits
 dots pull                 # fast-forward from GitHub (e.g. on another machine), then reload herdr's config
+```
+
+## herdr and the local network on macOS
+
+macOS's Local Network privacy charges a process's local-network connections to the app
+that started it, and drops them (`No route to host`) unless that app is allowed.
+
+**The problem:** a herdr server started from a kitty window belongs to that window, and
+the server outlives it. Once the window has closed, every program in every pane is cut
+off from the LAN. The exceptions are Apple's own tools (`ssh`, `curl`), which is why it is
+easy to miss. Allowing kitty or herdr in System Settings does not help, because the
+window it is charged to no longer exists. The kernel log shows `tcp drop outgoing …
+reason: NECP`.
+
+**The fix:** on macOS the server runs as a LaunchAgent
+(`herdr/com.jlumley.herdr-server.plist`), so macOS charges it to herdr itself:
+- Allow "herdr" once when macOS asks. It may ask again after a herdr upgrade, because the
+  upgrade is a new binary.
+- kitty runs `herdr-attach`, which starts the agent if it isn't running, so a kitty window
+  never starts a server of its own.
+
+**Switching an existing setup over:** run `bash herdr/install` (or `./install`), then
+`herdr server stop`, and open a kitty window. Stopping the server ends the processes in
+its panes; herdr restores the layout.
+
+**To check, from a herdr pane:**
+
+```sh
+python3 -c "import socket; socket.create_connection(('<a LAN address>', 22), 3); print('LAN ok')"
 ```
 
 ## Notes
