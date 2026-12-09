@@ -27,6 +27,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
+| `collie` | collie, a chief of staff for the agents in herdr (see [collie](#collie)): `collie` in `~/.local/bin`; its folder `~/.local/share/collie`, with `AGENTS.md` linked and `MEMORY.md` copied once; `~/.omp/agent/extensions/collie.ts`; and `collie/` linked as a herdr plugin |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
@@ -42,9 +43,9 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - [Hammerspoon](https://www.hammerspoon.org) on macOS: `brew install --cask hammerspoon`.
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
   `.bashrc` come from Shopify's tec agent.
-- Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3` from the Xcode
-  Command Line Tools; Debian: `apt install python3`). `herdr-now-playing` needs `swiftc`,
-  also from the Command Line Tools.
+- Python 3.9 or newer for `t`, `herdr-todos` and `collie` (macOS: `/usr/bin/python3`
+  from the Xcode Command Line Tools; Debian: `apt install python3`). `herdr-now-playing`
+  needs `swiftc`, also from the Command Line Tools.
 
 ## How the pieces fit
 
@@ -78,6 +79,36 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   Apple events and reports the rows as tokens on workspace 1 that expire after 5s, so they
   disappear when Spotify stops. It caches the current track's details in
   `~/.local/state/herdr-now-playing`.
+
+## collie
+
+collie is a chief of staff for the agents in herdr: one omp agent that runs the others. Ask
+it for something and it hands the work to the right agent, keeps track of it, and tells you
+how it went, or asks you when it needs a decision.
+
+- **Talking to it.** `prefix+a` opens collie in a popup over whatever you're doing, and
+  `ctrl+b q` puts it away; `collie` in a shell switches to its workspace instead. Either
+  starts it if it isn't running.
+- **What it does.** It knows who is doing what (`collie agents`), hands work to an agent
+  already on that project or starts one in a new tab, in its own git worktree if another
+  agent is in the checkout (`collie send`, `collie spawn`), and comes back when that agent
+  finishes its turn, gets blocked on an approval or a question, or goes away. It also takes
+  reminders (`collie remind 30m …`) and watches commands, like a CI status, until their
+  output changes or they succeed (`collie check`).
+- **What it asks first.** Deploying, pushing or merging; deleting things; anything near
+  production or secrets; answering an agent's question you haven't told it how to answer;
+  starting agents for work you didn't ask for. It never stops or closes an agent by itself.
+- **Its folder,** `~/.local/share/collie`, holds its role, `AGENTS.md` (linked from
+  `collie/AGENTS.md`: edit it to change how collie works), and `MEMORY.md`, the standing
+  instructions and facts it keeps as you tell it things. The memory stays on each machine.
+- **How it hears news.** herdr runs `collie hook` when an agent's state changes (the
+  `collie/herdr-plugin.toml` plugin), and `collie tick` every 30s from a tab bar command
+  entry, for reminders and checks. Both leave notes in `~/.local/state/collie/inbox`, and
+  `collie.ts`, an omp extension that only acts in collie's own session, hands them to
+  collie as a message queued behind its current turn, so a note never interrupts it or
+  lands in what you're typing. collie's model only runs when there is news, so it costs
+  nothing while nothing happens. Its tasks, reminders and checks are in
+  `~/.local/state/collie/state.json`.
 
 ## dots
 

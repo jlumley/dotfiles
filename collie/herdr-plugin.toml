@@ -1,0 +1,21 @@
+# Wakes collie when an agent it handed work to finishes its turn, gets blocked or goes away:
+# herdr runs `collie hook` on these events (see the collie script). Linked by collie/install;
+# plugins run from their own folder, with the herdr server's environment.
+id = "jlumley.collie"
+name = "Collie"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Notes for collie, the chief of staff, when an agent's state changes"
+platforms = ["linux", "macos"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "collie", "hook"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["python3", "collie", "hook"]
+
+[[events]]
+on = "pane.closed"
+command = ["python3", "collie", "hook"]
