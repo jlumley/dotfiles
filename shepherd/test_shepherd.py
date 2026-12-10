@@ -8,10 +8,12 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -60,11 +62,18 @@ class FakeHerdr:
         self.down = False  # herdr isn't answering
         self.busy = 0  # times more `agent start` finds a new tab's shell still starting
         self.created = 0  # tabs, workspaces and worktrees created, each with a shell pane
+        self.workspaces = [{"workspace_id": "w1", "label": "main", "number": 1}]
+        self.widths = {}  # pane id -> its width in columns, where it isn't 165
+        self.splits = []  # the arguments of every `pane split`
+        self.ran = []  # (pane, command) of every `pane run`
+        self.focused = []  # every agent focused
+        self.fail = set()  # "split" or "run": that call is refused
+        self.in_split = None  # an Event set when a pane split begins; the split then takes a moment
 
-    def add(self, pane, status="idle", agent="omp", name=None):
+    def add(self, pane, status="idle", agent="omp", name=None, workspace="w1", label=None, cwd="/work"):
         self.agents[pane] = {
-            "pane_id": pane, "agent": agent, "agent_status": status, "name": name,
-            "terminal_id": f"term-{pane}", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/work",
+            "pane_id": pane, "agent": agent, "agent_status": status, "name": name, "label": label,
+            "terminal_id": f"term-{pane}", "tab_id": f"{workspace}:t1", "workspace_id": workspace, "cwd": cwd,
         }
 
     def move(self, pane, to):
@@ -84,9 +93,17 @@ class FakeHerdr:
         if args[:2] == ("api", "snapshot"):
             agents = [dict(a) for a in self.agents.values() if a["agent"]]
             panes = [dict(a) for a in self.agents.values()]
-            workspaces = [{"workspace_id": "w1", "label": "main", "number": 1}]
-            tabs = [{"tab_id": "w1:t1", "label": "one"}]
-            return {"snapshot": {"agents": agents, "panes": panes, "tabs": tabs, "workspaces": workspaces}}
+            tab_ids = sorted({"w1:t1"} | {a["tab_id"] for a in self.agents.values()})
+            tabs = [{"tab_id": t, "label": "one"} for t in tab_ids]
+            layouts = [
+                {"tab_id": t, "panes": [
+                    {"pane_id": a["pane_id"], "rect": {"width": self.widths.get(a["pane_id"], 165)}}
+                    for a in self.agents.values() if a["tab_id"] == t
+                ]}
+                for t in tab_ids
+            ]
+            snapshot = {"agents": agents, "panes": panes, "tabs": tabs, "layouts": layouts, "workspaces": [dict(w) for w in self.workspaces]}
+            return {"snapshot": snapshot}
         if args[0] in ("tab", "workspace", "worktree") and args[1] == "create":
             self.created += 1
             pane = f"w1:p{10 + self.created}"
@@ -120,6 +137,33 @@ class FakeHerdr:
                 raise sh.HerdrError("agent_prompt_stalled", "no turn started")
             agent["agent_status"] = self.starts
             return {"agent": dict(agent)}
+        if args[:2] == ("agent", "focus"):
+            self.focused.append(args[2])
+            return {}
+        if args[:2] == ("pane", "split"):
+            if "split" in self.fail:
+                raise sh.HerdrError("pane_too_small", "no room to split")
+            self.splits.append(args)
+            if self.in_split:
+                self.in_split.set()
+                time.sleep(0.2)  # the real clock: another dock gets its chance meanwhile
+            chat = self.agents[args[2]]
+            pane = f"{chat['workspace_id']}:p{20 + len(self.splits)}"
+            self.add(pane, status="unknown", agent=None, workspace=chat["workspace_id"], cwd=args[args.index("--cwd") + 1])
+            return {"pane": {"pane_id": pane}}
+        if args[:2] == ("pane", "rename"):
+            self.agents[args[2]]["label"] = args[3]
+            return {"pane": {"pane_id": args[2]}}
+        if args[:2] == ("pane", "run"):
+            if "run" in self.fail:
+                raise sh.HerdrError("pane_not_found", "no such pane")
+            self.ran.append((args[2], args[3]))
+            if not raw:  # herdr prints nothing for this one: reading it as JSON fails
+                raise json.JSONDecodeError("Expecting value", "", 0)
+            return ""
+        if args[:2] == ("pane", "close"):
+            del self.agents[args[2]]
+            return {}
         raise AssertionError(f"unexpected herdr call: {args}")
 
 
@@ -1461,6 +1505,135 @@ class OldState(Base):
         self.ok("tick")
         [n] = self.notes()
         self.assertIn('t26 "notes" (omp, tab "1", w1:p1) finished its turn; it is up for review.', n)
+
+
+class Docking(Base):
+    """The board in a narrow pane on the right of shepherd's own, in its workspace."""
+
+    def setUp(self):
+        super().setUp()
+        home = mock.patch.object(sh, "HOME", self.dir / "shepherd-home")
+        home.start()
+        self.addCleanup(home.stop)
+        self.herdr.workspaces.append({"workspace_id": "w9", "label": "shepherd", "number": 2})
+        self.herdr.add("w9:p1", name="shepherd", workspace="w9", cwd=str(sh.HOME))
+
+    def boards(self):
+        """The panes labelled as the board's."""
+        return [pane for pane, record in self.herdr.agents.items() if record["label"] == sh.BOARD_LABEL]
+
+    def test_dock_splits_shepherds_pane_to_the_right_without_focus_and_runs_the_board_there(self):
+        out = self.ok("board", "--dock")
+        [board] = self.boards()
+        self.assertIn(f"docked the board beside shepherd, in pane {board}", out)
+        [split] = self.herdr.splits
+        self.assertEqual(split[2:8], ("w9:p1", "--direction", "right", "--ratio", "0.667", "--no-focus"))
+        self.assertEqual(self.herdr.ran, [(board, f"exec {shlex.quote(str(HERE / 'shepherd'))} board --watch")])
+        self.assertEqual(self.herdr.agents[board]["workspace_id"], "w9")
+        self.assertNotEqual(self.herdr.agents[board]["cwd"], str(sh.HOME))  # shepherd's own folder is how its pane is told
+        # Nothing but the new pane is written to, focused or prompted.
+        self.assertEqual((self.herdr.focused, self.herdr.prompts), ([], []))
+        self.assertEqual([c[2] for c in self.herdr.calls if c[:2] in (("pane", "rename"), ("pane", "run"))], [board, board])
+
+    def test_the_board_is_a_third_of_shepherds_pane_between_44_and_64_columns(self):
+        for width, columns in ((165, 55), (120, 44), (300, 64), (80, 40)):  # never more than half of a small pane
+            self.herdr.widths["w9:p1"] = width
+            self.ok("board", "--dock")
+            ratio = float(self.herdr.splits[-1][6])
+            self.assertEqual(round(width * (1 - ratio)), columns, width)
+            self.ok("board", "--undock")
+
+    def test_docking_again_does_not_make_a_second_pane(self):
+        self.ok("board", "--dock")
+        self.assertIn("already docked", self.ok("board", "--dock"))
+        self.ok("open")
+        with mock.patch.object(sh.os, "execvp") as attach:
+            self.ok("popup")
+        self.assertEqual(attach.call_args.args[1][1:], ["agent", "attach", "w9:p1"])
+        self.assertEqual((len(self.boards()), len(self.herdr.splits)), (1, 1))
+
+    def test_two_docks_at_once_make_one_pane(self):
+        self.herdr.in_split = threading.Event()
+        me, results = self.herdr.agents["w9:p1"], []
+        first = threading.Thread(target=lambda: results.append(sh.dock(me)))
+        first.start()
+        self.assertTrue(self.herdr.in_split.wait(5))
+        second = threading.Thread(target=lambda: results.append(sh.dock(me)))  # starts while the first is mid-split
+        second.start()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(sorted(made for _, made in results), [False, True])
+        self.assertEqual((len(self.herdr.splits), len(self.boards())), (1, 1))
+
+    def test_open_makes_the_board_pane_again_after_it_was_closed_and_switches_only_to_shepherd(self):
+        self.ok("open")
+        [first] = self.boards()
+        del self.herdr.agents[first]  # the user closes it
+        self.ok("open")
+        [second] = self.boards()
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.herdr.focused, ["w9:p1", "w9:p1"])
+
+    def test_open_starts_shepherd_when_it_isnt_running_and_docks_the_board_beside_it(self):
+        del self.herdr.agents["w9:p1"]
+        self.ok("open")
+        [me] = [a for a in self.herdr.agents.values() if a["name"] == "shepherd"]
+        [board] = self.boards()
+        self.assertEqual(self.herdr.agents[board]["workspace_id"], me["workspace_id"])
+        self.assertEqual(self.herdr.splits[0][2], me["pane_id"])
+        self.assertEqual(self.herdr.focused, [me["pane_id"]])
+
+    def test_the_board_pane_is_never_taken_for_shepherds_shell_after_a_herdr_restart(self):
+        self.ok("board", "--dock")
+        [board] = self.boards()
+        # herdr restarts: shepherd's omp is gone, a shell is left in its folder, and the board's pane is a shell too.
+        self.herdr.agents["w9:p1"].update(agent=None, name=None, agent_status="unknown")
+        self.herdr.agents[board]["label"] = None
+        self.ok("open")
+        [start] = [c for c in self.herdr.calls if c[:2] == ("agent", "start")]
+        self.assertEqual(start[start.index("--pane") + 1], "w9:p1")
+
+    def test_a_pane_labelled_like_the_board_in_another_workspace_is_not_the_board(self):
+        self.herdr.add("w1:p9", agent=None, label=sh.BOARD_LABEL)
+        self.ok("board", "--dock")
+        self.assertEqual(len(self.herdr.splits), 1)
+        self.ok("board", "--undock")
+        self.assertEqual(self.boards(), ["w1:p9"])
+
+    def test_undock_closes_the_board_pane_and_nothing_else(self):
+        self.ok("board", "--dock")
+        [board] = self.boards()
+        others = set(self.herdr.agents) - {board}
+        self.assertIn(f"closed the board's pane, {board}", self.ok("board", "--undock"))
+        self.assertEqual(set(self.herdr.agents), others)
+        self.assertIn("isn't docked", self.ok("board", "--undock"))
+        self.assertEqual(self.herdr.prompts, [])
+
+    def test_dock_needs_shepherd_to_be_running(self):
+        del self.herdr.agents["w9:p1"]
+        self.assertIn("shepherd isn't running", self.fails("board", "--dock"))
+        self.assertEqual(self.herdr.splits, [])
+
+    def test_a_dock_herdr_refuses_leaves_open_working(self):
+        self.herdr.fail.add("split")
+        self.ok("open")
+        self.assertEqual((self.herdr.focused, self.boards()), (["w9:p1"], []))
+        self.assertIn("no room to split", self.fails("board", "--dock"))
+
+    def test_a_board_that_cant_be_started_in_its_pane_does_not_leave_a_stray_pane(self):
+        self.herdr.fail.add("run")
+        self.assertIn("no such pane", self.fails("board", "--dock"))
+        self.assertEqual([p for p, a in self.herdr.agents.items() if a["workspace_id"] == "w9"], ["w9:p1"])  # one without its label would never be found again
+
+    def test_the_board_pane_is_neither_an_agent_nor_a_task_and_shepherds_own_stays_out_of_the_listings(self):
+        self.ok("board", "--dock")
+        [board] = self.boards()
+        listing = self.ok("agents")
+        self.assertNotIn(board, listing)
+        self.assertNotIn("w9:p1", listing)
+        b = json.loads(self.ok("board", "--json"))
+        self.assertNotIn(board, [i["pane"] for i in b["idle"] + b["needs_you"] + b["working"]])
+        self.assertNotIn("w9:p1", [i["pane"] for i in b["idle"] + b["needs_you"] + b["working"]])
 
 
 if __name__ == "__main__":

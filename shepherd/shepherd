@@ -25,7 +25,9 @@ when there is news:
 - `shepherd board` is a dashboard for the user to look at: what needs them, what is under
   way, who is idle, what closed today. It reads the ledger, one herdr snapshot and local
   git refs, and writes nothing, takes no lock and calls no model, so it costs nothing to
-  leave open (`--watch`); `--json` gives scripts the same data.
+  leave open (`--watch`); `--json` gives scripts the same data. It lives in a narrow pane
+  of its own beside shepherd's chat, in shepherd's workspace: `open` and `popup` make sure
+  it is there, `board --dock` puts it there at once.
 
 A task is a ledger entry: what was sent to whom, and what became of it. It goes sent ->
 working <-> blocked -> review -> done, failed or cancelled. An agent ending its turn puts
@@ -69,6 +71,8 @@ CHECK_TIMEOUT = 20  # seconds a check command may run; the tab bar entry gives a
 MAX_REMIND = 7 * 86400
 MAX_CHECK = 24 * 3600
 SHELL_WAIT = 15  # seconds spawn waits for a new tab's shell to come up before starting the agent
+BOARD_LABEL = "shepherd board"  # the label of the pane the board is docked in: how it is found again
+BOARD_COLS = (44, 64)  # the narrowest and the widest the docked board is; between, a third of shepherd's pane
 
 # The models `spawn --model` knows by a short name: exact omp selectors, since omp matches a
 # bare name fuzzily, across providers. Each answered `omp -p --model <id>` on this machine.
@@ -481,7 +485,50 @@ def within(path, root):
 # --- starting and finding shepherd ---------------------------------------------------
 
 
-def ensure():
+def shepherd_spaces(snap):
+    """The workspaces that are shepherd's: the ones its pane is in, and the ones labelled for it."""
+    spaces = {p["workspace_id"] for p in snap["panes"] if is_shepherd(p)}
+    return spaces | {w["workspace_id"] for w in snap["workspaces"] if w["label"] == NAME}
+
+
+def board_pane(snap):
+    """The pane the board is docked in, in shepherd's workspace; None if it isn't docked."""
+    spaces = shepherd_spaces(snap)
+    return next((p for p in snap["panes"] if p["workspace_id"] in spaces and p.get("label") == BOARD_LABEL), None)
+
+
+def dock(me):
+    """Put the board in a narrow pane on the right of shepherd's, unless it is there: a third
+    of shepherd's pane, within BOARD_COLS, running `board --watch`. It is split off without
+    focus, so the user's view and shepherd's chat stay as they are, and the pane is the
+    board's alone: closing it closes nothing else. The pane's id, and whether this made it."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "dock.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # two docks at once make one pane
+        snap = herdr("api", "snapshot")["snapshot"]
+        pane = board_pane(snap)
+        if pane:
+            return pane["pane_id"], False
+        chat = me["pane_id"]
+        width = next((p["rect"]["width"] for tab in snap["layouts"] for p in tab["panes"] if p["pane_id"] == chat), None)
+        if width is None:  # shepherd's pane moved or went away since it was found
+            raise HerdrError("pane_not_found", f"pane {chat} is in no layout")
+        cols = min(max(width // 3, BOARD_COLS[0]), BOARD_COLS[1], width // 2)
+        new = herdr(
+            "pane", "split", chat, "--direction", "right", "--ratio", f"{(width - cols) / width:.3f}", "--no-focus",
+            "--cwd", str(Path.home()),  # not shepherd's folder: that is one way its own pane is told
+        )["pane"]["pane_id"]
+        try:
+            herdr("pane", "rename", new, BOARD_LABEL)
+            herdr("pane", "run", new, f"exec {shlex.quote(os.path.abspath(__file__))} board --watch", raw=True)  # prints no JSON
+        except HerdrError:
+            with contextlib.suppress(HerdrError):
+                herdr("pane", "close", new)  # a pane without its label would never be found again
+            raise
+        return new, True
+
+
+def running():
     """shepherd's agent record, starting shepherd in its own workspace if it isn't running."""
     snap = herdr("api", "snapshot")["snapshot"]
     me = find_shepherd(snap["agents"])
@@ -499,6 +546,17 @@ def ensure():
     pane = herdr("workspace", "create", "--cwd", str(HOME), "--label", NAME, "--no-focus")["root_pane"]["pane_id"]
     start_agent(NAME, "omp", pane)
     return herdr("agent", "get", NAME)["agent"]
+
+
+def ensure():
+    """shepherd's agent record: running, with the board docked beside it. The board is the
+    extra: if it can't be docked shepherd is still there, and the failure is said."""
+    me = running()
+    try:
+        dock(me)
+    except HerdrError as e:
+        print(f"shepherd: couldn't dock the board: {e}", file=sys.stderr)
+    return me
 
 
 def cmd_open(args):
@@ -697,8 +755,7 @@ def cmd_send(args):
 def pick_workspace(snap, cwd):
     """Where a new agent's tab goes: the workspace that already has a pane in that project,
     else the user's first workspace; never shepherd's own. None if there is none."""
-    mine = {p["workspace_id"] for p in snap["panes"] if is_shepherd(p)}
-    mine |= {w["workspace_id"] for w in snap["workspaces"] if w["label"] == NAME}
+    mine = shepherd_spaces(snap)
     if cwd:
         for p in snap["panes"]:
             pane_cwd = p.get("foreground_cwd") or p.get("cwd")
@@ -1595,8 +1652,29 @@ def seconds_arg(text):
     return seconds
 
 
+def cmd_dock():
+    me = find_shepherd(herdr("api", "snapshot")["snapshot"]["agents"])
+    if not me:
+        die("shepherd isn't running: `shepherd open` starts it, with the board docked beside it")
+    pane, made = dock(me)
+    print(f"docked the board beside shepherd, in pane {pane}" if made else f"the board is already docked, in pane {pane}")
+
+
+def cmd_undock():
+    pane = board_pane(herdr("api", "snapshot")["snapshot"])
+    if not pane:
+        print("the board isn't docked")
+        return
+    herdr("pane", "close", pane["pane_id"])
+    print(f"closed the board's pane, {pane['pane_id']}")
+
+
 def cmd_board(args):
-    if args.json:
+    if args.dock:
+        cmd_dock()
+    elif args.undock:
+        cmd_undock()
+    elif args.json:
         print(json.dumps(board(time.time()), indent=2))
     elif args.watch:
         watch_board(args.watch)
@@ -1936,7 +2014,7 @@ def main():
         "it isn't running, then switch to it.",
     )
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
-    sub.add_parser("open", help="start shepherd if it isn't running, then switch to it")
+    sub.add_parser("open", help="start shepherd if it isn't running, with the board docked beside it, then switch to it")
     sub.add_parser("popup", help="start shepherd if needed and attach to it here (prefix+a); ctrl+b q leaves")
     sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
     p = sub.add_parser(
@@ -1949,6 +2027,8 @@ def main():
         help="draw it over itself every SECONDS (default 5) until q, esc or ctrl-c",
     )
     how.add_argument("--json", action="store_true", help="the same data as JSON, for scripts")
+    how.add_argument("--dock", action="store_true", help="show it in a narrow pane on the right of shepherd's own, now; open does too")
+    how.add_argument("--undock", action="store_true", help="close that pane")
 
     p = sub.add_parser("send", help="hand work to an agent and open a task that follows it, or give a task more work")
     p.add_argument("target", help="agent name or pane id, such as w1:p3; or a task id, such as t5, for more work on it")
