@@ -1,0 +1,16 @@
+#!/bin/bash
+# Install the nightly brain bank backup (brain-backup/backup) as a LaunchAgent. Run from the
+# repo root, as ../install does. Only on a Mac that has the bank: not on the personal Mac.
+
+[ "$(uname -s)" = Darwin ] && [ -d "$HOME/.brain/memory-bank/personal" ] || exit 0
+
+agent=com.jlumley.brain-backup
+plist=$HOME/Library/LaunchAgents/$agent.plist
+mkdir -p "$(dirname "$plist")"
+# A copy, not a symlink: launchd reads the file in place, and expands neither ~ nor $HOME.
+sed -e "s|@DOTFILES@|$PWD|g" -e "s|@HOME@|$HOME|g" "brain-backup/$agent.plist" >"$plist"
+# Loaded here once; it is also loaded at every login. A changed plist takes effect at the
+# next login, or now with: launchctl bootout gui/$(id -u)/com.jlumley.brain-backup, then
+# bash brain-backup/install.
+launchctl print "gui/$(id -u)/$agent" >/dev/null 2>&1 ||
+  launchctl bootstrap "gui/$(id -u)" "$plist"

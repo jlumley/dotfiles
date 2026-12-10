@@ -1,0 +1,67 @@
+#!/bin/bash
+# Back up the brain bank (~/.brain/memory-bank/personal, a git repo with no remote) to
+# brain-backup/ in My Drive on my Shopify Google Drive, which Google Drive for desktop
+# uploads. launchd runs it every night (com.jlumley.brain-backup.plist). Each run writes:
+#
+# - personal.bundle: `git bundle create --all`, every branch with its full history. The new
+#   bundle is written next to it and renamed over it once `git bundle verify` passes, so a
+#   failed run leaves the last good one in place.
+# - personal/: the bank's files, git-ignored ones too (the local/ folders), to read in the
+#   Drive app; a file deleted from the bank is deleted here too. Never .git (Drive syncing
+#   a .git folder can corrupt it) or symlinks (bin/t): the bundle has both.
+# - RESTORE.txt: how to get the bank back.
+#
+# On any failure it leaves a shepherd note, "brain backup failed: <reason>", and exits 1.
+# To test that: BRAIN_BACKUP_DRIVE replaces My Drive, BRAIN_BACKUP_NOTE_PREFIX goes in
+# front of the note.
+
+# launchd's PATH, set here too so that a run by hand behaves like the nightly one.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+bank=$HOME/.brain/memory-bank/personal
+shepherd=$HOME/.local/bin/shepherd
+here=$(cd "$(dirname "$0")" && pwd)
+
+fail() {
+  echo "$(date '+%F %T') brain backup failed: $1" >&2
+  "$shepherd" note "${BRAIN_BACKUP_NOTE_PREFIX:-}brain backup failed: $1" ||
+    echo "$(date '+%F %T') shepherd note failed too" >&2
+  exit 1
+}
+
+# Run a step quietly. If it fails, print its output and fail with its last line.
+run() {
+  local what=$1 out status
+  shift
+  out=$("$@" 2>&1) && return
+  status=$?
+  [ -n "$out" ] && echo "$out" >&2
+  fail "$what (exit $status)${out:+: ${out##*$'\n'}}"
+}
+
+drive=${BRAIN_BACKUP_DRIVE:-}
+if [ -z "$drive" ]; then
+  set -- "$HOME"/Library/CloudStorage/GoogleDrive-*@shopify.com/"My Drive"
+  [ $# = 1 ] || fail "more than one Shopify Google Drive: $*"
+  drive=$1
+fi
+# Never create My Drive itself: made while Drive is signed out, it would sync nowhere.
+[ -d "$drive" ] || fail "Google Drive is not mounted: no $drive"
+[ -d "$bank/.git" ] || fail "no git repo at $bank"
+dest=$drive/brain-backup
+[ -d "$dest" ] || run "creating $dest" mkdir "$dest"
+
+# git writes the bundle to $tmp.lock, then renames it to $tmp; a run killed in between
+# leaves the lock, which would fail every later run.
+tmp=$dest/.personal.bundle.tmp
+rm -f "$tmp.lock"
+trap 'rm -f "$tmp"' EXIT
+run "git bundle create" git -C "$bank" bundle create "$tmp" --all
+run "git bundle verify" git -C "$bank" bundle verify --quiet "$tmp"
+run "replacing personal.bundle" mv -f "$tmp" "$dest/personal.bundle"
+
+# -rt without -l skips symlinks. -O leaves folder times alone: Drive doesn't keep them, so
+# every run would set them again. A file deleted here goes to Drive's trash.
+run "copying the files" rsync -rtO --delete --exclude=.git --exclude=.DS_Store "$bank/" "$dest/personal/"
+run "copying RESTORE.txt" rsync -t "$here/RESTORE.txt" "$dest/RESTORE.txt"
+
+echo "$(date '+%F %T') backed up $bank to $dest"

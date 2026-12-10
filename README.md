@@ -31,6 +31,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
+| `brain-backup` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to my Shopify Google Drive every night (see [brain backup](#brain-backup)) |
 
 ### Not installed by `./install`
 
@@ -46,6 +47,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - Python 3.9 or newer for `t`, `herdr-todos` and `shepherd` (macOS: `/usr/bin/python3`
   from the Xcode Command Line Tools; Debian: `apt install python3`). `herdr-now-playing`
   needs `swiftc`, also from the Command Line Tools.
+- Google Drive for desktop, signed in to the Shopify account, for `brain-backup`.
 
 ## How the pieces fit
 
@@ -110,6 +112,26 @@ tells you how it went, or asks you when it needs a decision.
   turn, so a note never interrupts it or lands in what you're typing. shepherd's model
   only runs when there is news, so it costs nothing while nothing happens. Its tasks,
   reminders and checks are in `~/.local/state/shepherd/state.json`.
+
+## brain backup
+
+My brain bank (`~/.brain/memory-bank/personal`) is a git repo with no remote, so
+`brain submit` only commits it locally. `brain-backup/backup` copies it to
+`My Drive/brain-backup/` on my Shopify Google Drive, and Google Drive for desktop uploads it:
+
+- **`personal.bundle`:** a git bundle of every branch with its full history. Each run
+  writes a new one next to it and renames it over the old one once `git bundle verify`
+  passes, so a failed run keeps the last good bundle.
+- **`personal/`:** the bank's files, git-ignored `local/` folders included, to read in the
+  Drive app or at drive.google.com. No `.git` folder (Drive syncing one can corrupt it)
+  and no symlinks; the bundle has both.
+- **`RESTORE.txt`:** how to get the bank back (`brain-backup/RESTORE.txt`).
+
+launchd runs it at 03:00, or when the Mac next wakes if it was asleep
+(`brain-backup/com.jlumley.brain-backup.plist`). `brain-backup/install` sets it up only
+where the bank exists. Each run adds a line to `~/Library/Logs/brain-backup.log`; a failed
+run (Drive not mounted, the bundle or the copy failing) also leaves a shepherd note. To
+back up now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
 
 ## dots
 

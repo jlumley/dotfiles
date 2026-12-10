@@ -1,0 +1,22 @@
+Getting the brain bank back
+===========================
+
+This folder is the nightly backup of my brain bank, ~/.brain/memory-bank/personal, written
+by ~/dotfiles/brain-backup/backup on the work laptop.
+
+  personal.bundle  the bank's git history: every branch and commit. A failed run never
+                   replaces it, so it is the last good one.
+  personal/        the bank's files as of the last run, with what git doesn't have: the
+                   git-ignored local/ folders and uncommitted edits. No .git folder and no
+                   symlinks (bin/t); the bundle has those.
+
+On a Mac with Google Drive for desktop signed in to the Shopify account (elsewhere,
+download personal.bundle and personal/ from drive.google.com and use those):
+
+  # If `dev up` in the brain zone already made a fresh bank, move it aside first.
+  cd ~/Library/CloudStorage/GoogleDrive-*@shopify.com/"My Drive"/brain-backup
+  git clone personal.bundle ~/.brain/memory-bank/personal
+  rsync -rt personal/ ~/.brain/memory-bank/personal/   # what was never committed
+  cd ~/.brain/memory-bank/personal
+  git remote remove origin   # origin is the bundle; the bank has no remote
+  git status                 # the uncommitted edits and untracked notes, as they were

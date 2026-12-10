@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The nightly backup of the brain bank to Google Drive, run by launchd: brain-backup/backup
+  says what it writes. brain-backup/install copies this into ~/Library/LaunchAgents on the
+  Mac that has the bank, with @DOTFILES@ (this checkout) and @HOME@ filled in, because
+  launchd expands neither ~ nor $HOME.
+
+  It runs at 03:00. If the Mac is asleep then, launchd runs it when the Mac wakes (several
+  missed nights make one run). A night the Mac spends shut down or logged out is skipped.
+
+  To run it now: launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jlumley.brain-backup</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@DOTFILES@/brain-backup/backup</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <!-- A line per run. A failed run also leaves a shepherd note. -->
+  <key>StandardOutPath</key>
+  <string>@HOME@/Library/Logs/brain-backup.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/Library/Logs/brain-backup.log</string>
+  <!-- Drive keeps a folder's listing and a file's content in the cloud until something
+       reads them. launchd's default policy refuses to fetch them ("Resource deadlock
+       avoided"); the backup must, to write into My Drive. -->
+  <key>MaterializeDatalessFiles</key>
+  <true/>
+  <!-- The GUI login session, which Google Drive's folder belongs to. -->
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+</dict>
+</plist>
