@@ -16,7 +16,8 @@ when there is news:
   them to shepherd's session as a message queued behind any turn in progress, so a note
   never interrupts shepherd or mixes with what you are typing to it.
 
-Tasks, reminders and checks live in ~/.local/state/shepherd/state.json.
+Tasks, reminders and checks live in ~/.local/state/shepherd/state.json. SHEPHERD_STATE_DIR
+moves that folder, inbox included, for tests; shepherd.ts only reads the default inbox.
 """
 import argparse
 import contextlib
@@ -38,7 +39,7 @@ from pathlib import Path
 
 NAME = "shepherd"  # its herdr agent name and workspace label
 HOME = Path.home() / ".local/share/shepherd"
-STATE_DIR = Path.home() / ".local/state/shepherd"
+STATE_DIR = Path(os.path.expanduser(os.environ.get("SHEPHERD_STATE_DIR") or "~/.local/state/shepherd"))
 INBOX = STATE_DIR / "inbox"
 ORDER = {"blocked": 0, "done": 1, "working": 2, "unknown": 3, "idle": 4}  # who needs the user first
 TICK = 30  # seconds between ticks: interval_seconds of the tab bar entry
