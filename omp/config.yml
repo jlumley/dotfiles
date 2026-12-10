@@ -19,7 +19,7 @@ theme:
 display:
   cacheMissMarker: true
 defaultThinkingLevel: xhigh
-hideThinkingBlock: true
+hideThinkingBlock: false
 steeringMode: one-at-a-time
 advisor:
   enabled: false
