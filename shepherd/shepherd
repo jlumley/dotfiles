@@ -9,18 +9,25 @@ when there is news:
 
 - `shepherd send` and `shepherd spawn` hand work to an agent and open a task for it.
 - herdr runs `shepherd hook` when an agent's state changes (herdr-plugin.toml). When a
-  task's agent finishes its turn, gets blocked or goes away, the hook leaves a note.
+  task's agent ends its turn, gets blocked or goes away, the hook moves the task along and
+  leaves a note.
 - herdr runs `shepherd tick` every 30s from a tab bar command entry (herdr/config.toml):
   reminders that come due and checks whose output changes leave notes too.
 - Notes are files in ~/.local/state/shepherd/inbox. shepherd.ts, an omp extension, hands
   them to shepherd's session as a message queued behind any turn in progress, so a note
   never interrupts shepherd or mixes with what you are typing to it.
 
-Tasks, reminders and checks live in ~/.local/state/shepherd/state.json. SHEPHERD_STATE_DIR
-moves that folder, inbox included, for tests; shepherd.ts only reads the default inbox.
+A task is a ledger entry: what was sent to whom, and what became of it. It goes sent ->
+working <-> blocked -> review -> done, failed or cancelled. An agent ending its turn puts
+its task in review, not done; shepherd checks the outcome and closes the task itself.
+
+Open tasks, reminders and checks live in ~/.local/state/shepherd/state.json; closed tasks
+move to history.jsonl beside it. SHEPHERD_STATE_DIR moves that folder, inbox included,
+for tests; shepherd.ts only reads the default inbox.
 """
 import argparse
 import contextlib
+import copy
 import datetime as dt
 import fcntl
 import hashlib
@@ -41,11 +48,29 @@ NAME = "shepherd"  # its herdr agent name and workspace label
 HOME = Path.home() / ".local/share/shepherd"
 STATE_DIR = Path(os.path.expanduser(os.environ.get("SHEPHERD_STATE_DIR") or "~/.local/state/shepherd"))
 INBOX = STATE_DIR / "inbox"
+HISTORY = STATE_DIR / "history.jsonl"  # closed tasks, a line each, appended as they close
 ORDER = {"blocked": 0, "done": 1, "working": 2, "unknown": 3, "idle": 4}  # who needs the user first
 TICK = 30  # seconds between ticks: interval_seconds of the tab bar entry
 CHECK_TIMEOUT = 20  # seconds a check command may run; the tab bar entry gives a tick 25
 MAX_REMIND = 7 * 86400
 MAX_CHECK = 24 * 3600
+
+# A task's states and the moves between them (move()). It stays open until shepherd closes
+# it: sent, until its agent takes up the prompt; working, or blocked on an approval or a
+# question; review, once the agent has ended its turn and shepherd should check the outcome.
+OPEN = ("sent", "working", "blocked", "review")
+CLOSED = ("done", "failed", "cancelled")
+MOVES = {
+    "sent": ("working", "blocked", "review") + CLOSED,
+    "working": ("sent", "blocked", "review") + CLOSED,
+    "blocked": ("sent", "working", "review") + CLOSED,
+    "review": ("sent", "blocked") + CLOSED,
+    **{closed: ("sent", "review") + CLOSED for closed in CLOSED},  # reopened, or closed otherwise
+}
+BUDGET = 45 * 60  # seconds a task may take, unless sent with another budget
+KEEP_LOG = 20  # state changes a task keeps in its log
+SHOW_CLOSED = 20  # closed tasks `shepherd tasks --closed` lists
+TASK_ID = re.compile(r"t\d+")
 _notes = itertools.count()
 
 
@@ -72,9 +97,15 @@ def die(message):
     sys.exit(f"shepherd: {message}")
 
 
+_after = None  # what later() queued while the state is in hand
+
+
 @contextlib.contextmanager
 def state():
-    """The state, locked against concurrent hooks and ticks; written back if it changed."""
+    """The state, locked against concurrent hooks and ticks; written back if it changed.
+    What later() queues meanwhile (notes, prompts) runs once it is saved and unlocked: no
+    note goes out for a change that wasn't kept, and no herdr call holds the lock."""
+    global _after
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     path = STATE_DIR / "state.json"
     with open(STATE_DIR / "state.lock", "a") as lock:
@@ -83,15 +114,33 @@ def state():
             data = json.loads(path.read_text())
         except FileNotFoundError:
             data = {}
+        before = json.dumps(data, sort_keys=True)  # as loaded: an upgrade below is saved too
         for key in ("tasks", "reminders", "checks"):
             data.setdefault(key, [])
         data.setdefault("seq", 0)
-        before = json.dumps(data, sort_keys=True)
-        yield data
-        if json.dumps(data, sort_keys=True) != before:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2) + "\n")
-            os.replace(tmp, path)
+        for task in data["tasks"]:
+            upgrade(task)
+        _after = []
+        try:
+            yield data
+            archive(data)
+            if json.dumps(data, sort_keys=True) != before:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, indent=2) + "\n")
+                os.replace(tmp, path)
+            after = _after
+        finally:
+            _after = None
+    for action in after:
+        action()
+
+
+def later(action):
+    """Run action once the state in hand is saved and unlocked; now if none is in hand."""
+    if _after is None:
+        action()
+    else:
+        _after.append(action)
 
 
 def new_id(data, prefix):
@@ -101,11 +150,144 @@ def new_id(data, prefix):
 
 def note(text):
     """Leave a note in shepherd's inbox, for shepherd.ts to deliver."""
+    later(lambda: write_note(text))
+
+
+def write_note(text):
     INBOX.mkdir(parents=True, exist_ok=True)
     name = f"{time.time_ns()}-{os.getpid()}-{next(_notes)}"
     tmp = INBOX / f".{name}"
     tmp.write_text(f"[shepherd] {text}\n")
     os.replace(tmp, INBOX / f"{name}.txt")
+
+
+# --- the ledger -------------------------------------------------------------------------
+
+
+def blank(now):
+    """A new task's fields, besides its id, label and where it went."""
+    return {
+        "state": "sent", "state_at": now,
+        "prompt": None,  # the prompt as sent, header and all
+        "followups": [],  # [time, prompt as sent] for each later prompt on the same task
+        "bare": False,  # sent verbatim, without the header that asks for reports
+        "done_when": None, "verify": None, "budget": BUDGET,
+        "cwd": None, "worktree": None, "branch": None,
+        "sent_at": now,  # the latest prompt: the budget and reports count from it
+        "status": None, "status_at": now,  # herdr's status for its agent, as last seen, and since
+        "blocked_by": None,  # "approval": herdr sees it waiting; "report": it asked a question
+        "nudged_at": None,  # when it was asked to report, having ended a turn without
+        "reports": [], "last_report_at": None,
+        "quiet_until": None,  # it said to expect no screen activity until then
+        "digest": None, "last_change_at": now,  # its screen as last read, and when that changed
+        "stalled": False,
+        "alerts": {},  # watchdog alert -> the episode it last fired for
+        "missing_at": None,  # when a tick first found its pane gone
+        "result": None, "closed_at": None,
+        "reported": False,  # whether shepherd has taken in how it went
+        "gone": None,  # why its pane or agent went away, if it did
+        "log": [],  # [time, text] for its latest state changes
+    }
+
+
+def upgrade(task):
+    """Give a task record the fields this version keeps. One from before the ledger (id,
+    label, pane, terminal, agent, tab, state, since) went out verbatim: it stays bare, with
+    no budget."""
+    if "sent_at" not in task:
+        since = task.pop("since")
+        state = task["state"]  # sent, working or blocked
+        task.update(
+            sent_at=since, state_at=since, bare=True, budget=None,
+            status=None if state == "sent" else state,
+            blocked_by="approval" if state == "blocked" else None,
+            log=[[since, f"{state}: sent before the ledger"]],
+        )
+    for key, value in blank(task["sent_at"]).items():
+        task.setdefault(key, value)
+
+
+def archive(data):
+    """Move closed tasks whose outcome shepherd has taken in to the history file, so the
+    state file holds only what is live. One that closed by itself (its agent went away)
+    stays until shepherd closes it too."""
+    done = [t for t in data["tasks"] if t["state"] in CLOSED and t["reported"]]
+    if done:
+        with open(HISTORY, "a") as f:
+            f.write("".join(json.dumps(t) + "\n" for t in done))
+        data["tasks"] = [t for t in data["tasks"] if t not in done]
+
+
+def history():
+    """Closed tasks by id, from the history file: the latest record of each."""
+    tasks = {}
+    try:
+        with open(HISTORY) as f:
+            for line in f:
+                try:
+                    task = json.loads(line)
+                except ValueError:
+                    continue  # a line cut short
+                upgrade(task)
+                tasks[task["id"]] = task
+    except FileNotFoundError:
+        pass
+    return tasks
+
+
+def find(tasks, task_id):
+    return next((t for t in tasks if t["id"] == task_id), None)
+
+
+def log(task, now, text):
+    task["log"] = (task["log"] + [[int(now), text]])[-KEEP_LOG:]
+
+
+def move(task, state, now, why=None):
+    """The one way a task changes state: checks the move, stamps it and logs it. Whether
+    it moved: not when it was already there."""
+    if state == task["state"]:
+        return False
+    if state not in MOVES[task["state"]]:
+        raise ValueError(f"task {task['id']} can't go from {task['state']} to {state}")
+    task["state"], task["state_at"] = state, int(now)
+    task["closed_at"] = int(now) if state in CLOSED else None
+    if state != "blocked":
+        task["blocked_by"] = None
+    log(task, now, f"{state}: {why}" if why else state)
+    return True
+
+
+def peek():
+    """The tasks as last saved, read without the lock: a quick look before taking it."""
+    try:
+        return json.loads((STATE_DIR / "state.json").read_text()).get("tasks", [])
+    except FileNotFoundError:
+        return []
+
+
+def holder(tasks, terminal, but=None):
+    """The open task on a terminal, other than `but`: a terminal has one at most."""
+    return next((t for t in tasks if t["terminal"] == terminal and t["state"] in OPEN and t["id"] != but), None)
+
+
+def close(task, outcome, now, why, result=None):
+    """Close a task on shepherd's word, its outcome taken in: done, failed or cancelled."""
+    if result:
+        task["result"] = result
+    if not move(task, outcome, now, why):
+        log(task, now, f"{outcome}: {why}")
+    task["reported"] = True
+
+
+def again(task, now):
+    """Ready a task for another prompt: sent again, the last round's outcome and alerts gone."""
+    move(task, "sent", now)
+    log(task, now, "sent more work")
+    task.update(
+        sent_at=now, status=None, status_at=now, nudged_at=None, quiet_until=None, stalled=False,
+        alerts={}, missing_at=None, result=None, reported=False, gone=None, last_change_at=now,
+    )
 
 
 def is_shepherd(record):
@@ -257,14 +439,14 @@ def cmd_agents(args):
     snap = herdr("api", "snapshot")["snapshot"]
     tabs = {t["tab_id"]: t["label"] for t in snap["tabs"]}
     with state() as data:
-        tasks = {t["pane"]: t["id"] for t in data["tasks"]}
+        tasks = {t["pane"]: f"task {t['id']} {t['state']}" for t in data["tasks"] if t["state"] in OPEN}
     lines = []
     for a in sorted(snap["agents"], key=lambda a: ORDER.get(a["agent_status"], len(ORDER))):
         if is_shepherd(a):
             continue
         extra = [f"name {a['name']}"] if a.get("name") else []
         if a["pane_id"] in tasks:
-            extra.append(f"task {tasks[a['pane_id']]}")
+            extra.append(tasks[a["pane_id"]])
         if a["pane_id"] == snap.get("focused_pane_id"):
             extra.append("the user is in this pane")
         line = f'{a["pane_id"]}  {a["agent_status"]:<7}  {a["agent"]:<6}  tab "{tabs.get(a["tab_id"], "?")}"  {title(a)}  ({a.get("cwd") or "?"})'
@@ -272,9 +454,49 @@ def cmd_agents(args):
     print("\n".join(lines) if lines else "No agents are running besides you.")
 
 
-def send(target, prompt, label=None):
-    """Prompt an agent and open a task that follows it until it finishes its turn."""
-    agent = herdr("agent", "get", target)["agent"]
+def checkout(cwd):
+    """(root, branch) of the git checkout a folder is in; (None, None) outside one."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    lines = p.stdout.splitlines()
+    if p.returncode != 0 or len(lines) != 2:
+        return None, None
+    return lines[0], None if lines[1] == "HEAD" else lines[1]
+
+
+def place(agent):
+    """Where an agent works: its folder, and the git checkout and branch, if it is in one."""
+    cwd = agent.get("foreground_cwd") or agent.get("cwd")
+    root, branch = checkout(cwd) if cwd else (None, None)
+    return {"cwd": cwd, "worktree": root, "branch": branch}
+
+
+def locate(task):
+    """The agent now in a task's terminal, wherever its pane has moved; None if it is gone."""
+    agents = herdr("api", "snapshot")["snapshot"]["agents"]
+    return next((a for a in agents if a.get("terminal_id") == task["terminal"]), None)
+
+
+def send(target, prompt, args):
+    """Prompt an agent and open a task that follows it. With a task id as the target, give
+    that task's agent more work on the same task, reopening it if it was closed."""
+    known = None
+    if TASK_ID.fullmatch(target):
+        with state() as data:
+            known = find(data["tasks"], target)
+        known = known or history().get(target)
+        if not known:
+            die(f"no task {target}")
+        agent = locate(known)
+        if not agent:
+            die(f"{describe(known)} has no agent any more, so it can't take more work; send it to another agent.")
+    else:
+        agent = herdr("agent", "get", target)["agent"]
     pane = agent["pane_id"]
     if is_shepherd(agent):
         die("that's you; send the work to another agent")
@@ -284,24 +506,40 @@ def send(target, prompt, label=None):
             f"(herdr agent read {pane} --source recent-unwrapped --lines 60) and ask the user how to answer."
         )
     tab = herdr("tab", "get", agent["tab_id"])["tab"]["label"]
+    where = place(agent)
+    now = int(time.time())
     with state() as data:
-        replaced = [t["id"] for t in data["tasks"] if t["terminal"] == agent["terminal_id"]]
-        data["tasks"] = [t for t in data["tasks"] if t["terminal"] != agent["terminal_id"]]
-        task = {
-            "id": new_id(data, "t"),
-            "label": label or summary(prompt),
-            "pane": pane,
-            "terminal": agent["terminal_id"],
-            "agent": agent["agent"],
-            "tab": tab,
-            "state": "sent",
-            "since": int(time.time()),
-        }
-        data["tasks"].append(task)
-    head = describe(task) + (f", replacing {', '.join(replaced)}" if replaced else "")
+        task = find(data["tasks"], known["id"]) if known else None
+        archived = bool(known) and task is None
+        if archived:
+            task = history()[known["id"]]
+            data["tasks"].append(task)
+        other = holder(data["tasks"], agent["terminal_id"], but=task and task["id"])
+        if other and not args.replace:
+            die(
+                f'{pane} already has task {other["id"]} "{other["label"]}" ({other["state"]} for '
+                f'{span(now - other["state_at"])}). Give it more work with `shepherd send {other["id"]} ...`, '
+                f"or add --replace to cancel {other['id']} and start a new task."
+            )
+        before = copy.deepcopy(task)
+        if task:
+            again(task, now)
+            task.update(label=args.label or task["label"])
+        else:
+            task = {"id": new_id(data, "t"), "label": args.label or summary(prompt), "pane": pane, **blank(now)}
+            data["tasks"].append(task)
+        task.update(pane=pane, terminal=agent["terminal_id"], agent=agent["agent"], tab=tab, **where)
+        text = prompt
+        if before:
+            task["followups"].append([now, text])
+        else:
+            task["prompt"] = text
+        if other:
+            close(other, "cancelled", now, f"replaced by {task['id']}")
+    head = describe(task) + (f", replacing {other['id']}" if other else "")
     try:
         result = herdr(
-            "agent", "prompt", pane, prompt,
+            "agent", "prompt", pane, text,
             "--wait", "--until", "working", "--until", "blocked", "--timeout", "15000",
             timeout=45,
         )
@@ -312,23 +550,28 @@ def send(target, prompt, label=None):
                 f"(herdr agent read {pane} --source recent-unwrapped --lines 40)."
             )
             return
-        with state() as data:
-            data["tasks"] = [t for t in data["tasks"] if t["id"] != task["id"]]
-        die(f"couldn't send to {pane}: {e}")
+        with state() as data:  # nothing went out: undo the send
+            i = next(i for i, t in enumerate(data["tasks"]) if t["id"] == task["id"])
+            if before and not archived:
+                data["tasks"][i] = before
+            else:
+                del data["tasks"][i]
+        kept = f"; {other['id']} stays cancelled (`shepherd reopen {other['id']}`)" if other else ""
+        die(f"couldn't send to {pane}: {e}{kept}")
     status = result["agent"]["agent_status"]
     with state() as data:
-        for t in data["tasks"]:
-            if t["id"] == task["id"] and t["state"] == "sent":
-                t["state"] = status
+        sent = find(data["tasks"], task["id"])
+        if sent:
+            observe(sent, status, time.time(), notify=False)
     if status == "blocked":
         print(f"{head}: sent; it is already blocked on an approval or a question.")
     else:
         busy = " It was already busy, so this joins its current turn." if agent["agent_status"] == "working" else ""
-        print(f"{head}: working.{busy} You'll get a [shepherd] note when it finishes or needs you.")
+        print(f"{head}: working.{busy} You'll get a [shepherd] note when it finishes its turn or needs you.")
 
 
 def cmd_send(args):
-    send(args.target, read_prompt(args.prompt), args.label)
+    send(args.target, read_prompt(args.prompt), args)
 
 
 def pick_workspace(snap, cwd):
@@ -346,6 +589,8 @@ def pick_workspace(snap, cwd):
 
 
 def cmd_spawn(args):
+    if TASK_ID.fullmatch(args.name):
+        die(f"{args.name} looks like a task id; give the agent another name")
     prompt = read_prompt(args.prompt)
     cwd = os.path.realpath(os.path.expanduser(args.cwd)) if args.cwd else None
     at = ["--cwd", cwd] if cwd else []
@@ -369,27 +614,117 @@ def cmd_spawn(args):
                 f"the folder. Ask the user to answer it in that pane, then `shepherd send {args.name}`."
             )
         die(f"couldn't start {args.kind} in {pane}: {e}")
-    send(args.name, prompt, args.label)
+    send(args.name, prompt, args)
 
 
 # --- tasks, reminders, checks -----------------------------------------------------------
 
 
+def task_line(task, now):
+    """A task in a line: what it is, where it stands and since when."""
+    state = task["state"]
+    if state in OPEN:
+        line = f"{state} for {span(now - task['state_at'])}"
+        if task["stalled"]:
+            line += ", stalled"
+        if state != "review":
+            budget = f" of a {span(task['budget'])} budget" if task["budget"] else ""
+            line += f"; sent {span(now - task['sent_at'])} ago{budget}"
+    else:
+        line = f"{state} at {clock(task['closed_at'])}" + ("" if task["reported"] else ", not closed by you yet")
+    if task["result"]:
+        line += f": {summary(task['result'], 80)}"
+    return f"{describe(task)}: {line}"
+
+
 def cmd_tasks(args):
     now = time.time()
     with state() as data:
-        lines = [f"{describe(t)}: {t['state']} for {span(now - t['since'])}" for t in data["tasks"]]
-        lines += [f"{r['id']} reminder at {clock(r['due'])}, in {span(r['due'] - now)}: {r['text']}" for r in data["reminders"]]
-        for c in data["checks"]:
+        tasks, reminders, checks = data["tasks"], data["reminders"], data["checks"]
+    lines = []
+    if not args.closed:
+        lines += [task_line(t, now) for t in tasks]
+        lines += [f"{r['id']} reminder at {clock(r['due'])}, in {span(r['due'] - now)}: {r['text']}" for r in reminders]
+        for c in checks:
             until = ", until it succeeds" if c["until_ok"] else ""
             lines.append(
                 f'{c["id"]} check "{c["label"]}" every {span(c["every"])} until {clock(c["until"])}{until}; '
                 f'last exit {c["exit"]}: {c["command"]}'
             )
+    if args.closed or args.all:
+        current = {t["id"] for t in tasks}
+        closed = sorted((t for t in history().values() if t["id"] not in current), key=lambda t: -t["closed_at"])
+        lines += [task_line(t, now) for t in closed[:SHOW_CLOSED]]
     waiting = len(list(INBOX.glob("*.txt"))) if INBOX.exists() else 0
     if waiting:
         lines.append(f"{waiting} note(s) not yet delivered")
-    print("\n".join(lines) or "Nothing open.")
+    print("\n".join(lines) or ("No closed tasks." if args.closed else "Nothing open."))
+
+
+def show(task, now):
+    """A task in full: where it went, what it was told, what it said and what happened."""
+    out = [task_line(task, now)]
+    if task["worktree"]:
+        out.append(f"  checkout: {task['worktree']}" + (f", branch {task['branch']}" if task["branch"] else ""))
+    out.append(f"  folder: {task['cwd'] or '?'}")
+    budget = f", budget {span(task['budget'])}" if task["budget"] else ", no budget"
+    out.append(f"  sent: {clock(task['sent_at'])}{budget}" + (", bare (no reports asked for)" if task["bare"] else ""))
+    for key in ("done_when", "verify", "gone", "result"):
+        if task[key]:
+            out.append(f"  {key.replace('_', ' ')}: {task[key]}")
+    seen = f"  herdr: {task['status'] or 'not seen yet'} since {clock(task['status_at'])}"
+    out.append(seen + f"; screen last changed {clock(task['last_change_at'])}")
+    if task["nudged_at"]:
+        out.append(f"  asked to report: {clock(task['nudged_at'])}")
+    if task["quiet_until"]:
+        out.append(f"  quiet until: {clock(task['quiet_until'])}")
+    out += ["", "Prompt, as sent:", indent(task["prompt"] or "(not kept: sent before the ledger)")]
+    for at, text in task["followups"]:
+        out += ["", f"More work, sent {clock(at)}:", indent(text)]
+    if task["reports"]:
+        out += ["", "Reports:"]
+        for r in task["reports"]:
+            out += [f"  {clock(r['at'])} {r['type']}:", indent(r["text"] or "(no text)")]
+    out += ["", "Log:"] + [f"  {clock(at)} {text}" for at, text in task["log"]]
+    return "\n".join(out)
+
+
+def cmd_task(args):
+    with state() as data:
+        task = find(data["tasks"], args.id)
+    task = task or history().get(args.id)
+    if not task:
+        die(f"no task {args.id}")
+    print(json.dumps(task, indent=2) if args.json else show(task, time.time()))
+
+
+def cmd_close(args):
+    outcome = "failed" if args.failed else "cancelled" if args.cancelled else "done"
+    with state() as data:
+        task = find(data["tasks"], args.id)
+        if not task:
+            closed = history().get(args.id)
+            die(f"{args.id} is closed already ({closed['state']}); reopen it first" if closed else f"no task {args.id}")
+        close(task, outcome, time.time(), "closed by shepherd", args.result)
+    print(f"Closed {describe(task)}: {outcome}.")
+
+
+def cmd_reopen(args):
+    with state() as data:
+        task = find(data["tasks"], args.id)
+        if not task:
+            task = history().get(args.id)
+            if not task:
+                die(f"no task {args.id}")
+            data["tasks"].append(task)
+        if task["state"] in OPEN:
+            die(f"{describe(task)} is still open: {task['state']}")
+        other = holder(data["tasks"], task["terminal"], but=task["id"])
+        if other:
+            die(f"its agent has another open task now, {other['id']}; close that first")
+        move(task, "review", time.time(), "reopened by shepherd")
+        task["reported"] = False
+    print(f"Reopened {describe(task)}: up for review. Give it more work with `shepherd send {task['id']} ...`, or close it.")
 
 
 def cmd_remind(args):
@@ -454,13 +789,20 @@ def cmd_check(args):
 
 def cmd_forget(args):
     ids = set(args.ids)
+    now = time.time()
+    done = []
     with state() as data:
-        found = {x["id"] for key in ("tasks", "reminders", "checks") for x in data[key] if x["id"] in ids}
-        for key in ("tasks", "reminders", "checks"):
+        for key in ("reminders", "checks"):
+            done += [f"{x['id']} dropped" for x in data[key] if x["id"] in ids]
             data[key] = [x for x in data[key] if x["id"] not in ids]
-    print(f"Forgot {', '.join(sorted(found))}." if found else "Nothing to forget.")
-    if ids - found:
-        die(f"no task, reminder or check {', '.join(sorted(ids - found))}")
+        for task in [t for t in data["tasks"] if t["id"] in ids]:
+            outcome = "cancelled" if task["state"] in OPEN else task["state"]
+            close(task, outcome, now, "forgotten by shepherd")
+            done.append(f"{task['id']} {outcome}")
+    print("; ".join(done) + "." if done else "Nothing to forget.")
+    missing = ids - {line.split()[0] for line in done}
+    if missing:
+        die(f"no open task, reminder or check {', '.join(sorted(missing))}")
 
 
 def cmd_note(args):
@@ -472,52 +814,81 @@ def cmd_note(args):
 # --- what herdr runs ------------------------------------------------------------------
 
 
-def task_for(data, event):
-    """The open task an event is about, if any."""
-    for task in data["tasks"]:
-        if task["pane"] == event["pane_id"]:
-            return task
-    # A pane moved to another workspace gets a new id, but keeps its terminal.
-    if event["type"] == "pane_agent_status_changed":
-        try:
-            terminal = herdr("pane", "get", event["pane_id"])["pane"]["terminal_id"]
-        except HerdrError:
-            return None
-        for task in data["tasks"]:
-            if task["terminal"] == terminal:
-                task["pane"] = event["pane_id"]
-                return task
-    return None
-
-
-def follow(data, task, event):
-    """Move a task along with its agent's state, leaving a note when shepherd should know."""
-    kind = event["type"]
-    if kind == "pane_closed" or (kind == "pane_agent_detected" and not event.get("agent")):
-        gone = "its pane was closed" if kind == "pane_closed" else "its agent stopped running"
-        note(f"{describe(task)} is gone: {gone}.")
-        data["tasks"].remove(task)
+def observe(task, status, now, notify=True):
+    """Move a task along with herdr's status for its agent, from an event, a send or a tick.
+    Only a change counts, so seeing the same status twice does nothing."""
+    if status == "unknown" or status == task["status"]:
         return
-    if kind != "pane_agent_status_changed":
-        return
-    status = event["agent_status"]
+    was = task["status"]
+    task["status"], task["status_at"] = status, int(now)
+    state = task["state"]
     if status == "working":
-        task["state"] = "working"
+        if state in ("sent", "blocked"):
+            move(task, "working", now, "herdr sees it working")
     elif status == "blocked":
-        if task["state"] != "blocked":
-            note(f"{describe(task)} is blocked: it is waiting on an approval or a question.")
-        task["state"] = "blocked"
-    elif status in ("idle", "done") and task["state"] in ("working", "blocked"):
-        note(f"{describe(task)} finished its turn.")
-        data["tasks"].remove(task)
+        if state in ("sent", "working", "review"):
+            move(task, "blocked", now, "herdr sees it waiting")
+            task["blocked_by"] = "approval"
+            if notify:
+                note(f"{describe(task)} is blocked: it is waiting on an approval or a question.")
+    elif was in ("working", "blocked"):  # idle or done: its turn ended
+        turn_ended(task, now)
+
+
+def turn_ended(task, now):
+    """Its agent ended a turn: the task is up for review, unless it is waiting on an answer."""
+    if task["state"] not in ("working", "blocked") or task["blocked_by"] == "report":
+        return
+    move(task, "review", now, "its turn ended")
+    note(f"{describe(task)} finished its turn; it is up for review.")
+
+
+def gone(task, now, why):
+    """Its pane closed or its agent stopped. A task under way has failed; one that had ended
+    its turn stays up for review. Either way it waits for shepherd to close it."""
+    if task["gone"]:
+        return
+    task["gone"] = why
+    if task["state"] == "review":
+        log(task, now, f"gone: {why}")
+        note(f"{describe(task)} is gone: {why}. It had ended its turn, so it is still up for review.")
+    else:
+        task["result"] = why
+        move(task, "failed", now, why)
+        note(f"{describe(task)} is gone: {why}. It is marked failed; close it once you've dealt with it.")
+
+
+def follow(task, event, now):
+    kind = event["type"]
+    if kind == "pane_closed":
+        gone(task, now, "its pane was closed")
+    elif kind == "pane_agent_detected" and not event.get("agent"):
+        gone(task, now, "its agent stopped running")
+    elif kind == "pane_agent_status_changed":
+        observe(task, event["agent_status"], now)
 
 
 def cmd_hook(args):
     event = json.loads(os.environ["HERDR_PLUGIN_EVENT_JSON"])["data"]
+    pane = event["pane_id"]
+    tasks = [t for t in peek() if t["state"] in OPEN]
+    terminal = None
+    if tasks and not any(t["pane"] == pane for t in tasks):
+        if event["type"] != "pane_agent_status_changed":
+            return
+        # A pane moved to another workspace gets a new id, but keeps its terminal.
+        try:
+            terminal = herdr("pane", "get", pane)["pane"]["terminal_id"]
+        except HerdrError:
+            return
+    if not any(t["pane"] == pane or t["terminal"] == terminal for t in tasks):
+        return
+    now = time.time()
     with state() as data:
-        task = task_for(data, event) if data["tasks"] else None
-        if task:
-            follow(data, task, event)
+        for task in data["tasks"]:
+            if task["state"] in OPEN and (task["pane"] == pane or task["terminal"] == terminal):
+                task["pane"] = pane
+                follow(task, event, now)
 
 
 def cmd_tick(args):
@@ -570,10 +941,11 @@ def main():
     sub.add_parser("popup", help="start shepherd if needed and attach to it here (prefix+a); ctrl+b q leaves")
     sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
 
-    p = sub.add_parser("send", help="hand work to an agent and open a task that follows it")
-    p.add_argument("target", help="agent name or pane id, such as w1:p3")
+    p = sub.add_parser("send", help="hand work to an agent and open a task that follows it, or give a task more work")
+    p.add_argument("target", help="agent name or pane id, such as w1:p3; or a task id, such as t5, for more work on it")
     p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
+    p.add_argument("--replace", action="store_true", help="cancel the open task the agent already has, rather than refuse")
 
     p = sub.add_parser("spawn", help="start an agent in a new tab, then send it work")
     p.add_argument("name", help="its herdr agent name, unique: [a-z][a-z0-9_-]{0,31}")
@@ -582,8 +954,26 @@ def main():
     p.add_argument("--kind", default="omp", help="agent to run: omp (default), claude, codex, ...")
     p.add_argument("--worktree", metavar="BRANCH", help="work on BRANCH in a new git worktree of --cwd, in its own workspace")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
+    p.set_defaults(replace=False)
 
-    sub.add_parser("tasks", help="open tasks, reminders and checks")
+    p = sub.add_parser("tasks", help="open tasks, reminders and checks")
+    shown = p.add_mutually_exclusive_group()
+    shown.add_argument("--closed", action="store_true", help=f"closed tasks instead, the latest {SHOW_CLOSED}")
+    shown.add_argument("--all", action="store_true", help="the latest closed tasks too")
+
+    p = sub.add_parser("task", help="one task in full: its prompts, reports and log")
+    p.add_argument("id")
+    p.add_argument("--json", action="store_true", help="the raw record")
+
+    p = sub.add_parser("close", help="close a task once you have checked its outcome: done, unless --failed or --cancelled")
+    p.add_argument("id")
+    outcome = p.add_mutually_exclusive_group()
+    outcome.add_argument("--failed", action="store_true", help="it didn't get done")
+    outcome.add_argument("--cancelled", action="store_true", help="it no longer needs doing")
+    p.add_argument("--result", metavar="TEXT", help="the outcome in a line, kept with the task")
+
+    p = sub.add_parser("reopen", help="put a closed task back up for review")
+    p.add_argument("id")
 
     p = sub.add_parser("remind", help="get a note later")
     p.add_argument("when", help="a duration (30m, 2h, 1d2h) or a time today or tomorrow (15:30, 3pm)")
@@ -597,7 +987,7 @@ def main():
     p.add_argument("--until-ok", action="store_true", help="stop, with a note, the first time it exits 0")
     p.add_argument("--cwd", metavar="DIR", help="where to run it (default: here)")
 
-    p = sub.add_parser("forget", help="drop tasks, reminders or checks by id (t1, r2, c3)")
+    p = sub.add_parser("forget", help="drop reminders or checks, or cancel tasks, by id (t1, r2, c3)")
     p.add_argument("ids", nargs="+")
 
     p = sub.add_parser("note", help="leave shepherd a note: for other agents and scripts")
@@ -615,8 +1005,9 @@ def main():
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     commands = {
         "open": cmd_open, "popup": cmd_popup, "agents": cmd_agents, "send": cmd_send,
-        "spawn": cmd_spawn, "tasks": cmd_tasks, "remind": cmd_remind, "check": cmd_check,
-        "forget": cmd_forget, "note": cmd_note, "hook": cmd_hook, "tick": cmd_tick,
+        "spawn": cmd_spawn, "tasks": cmd_tasks, "task": cmd_task, "close": cmd_close,
+        "reopen": cmd_reopen, "remind": cmd_remind, "check": cmd_check, "forget": cmd_forget,
+        "note": cmd_note, "hook": cmd_hook, "tick": cmd_tick,
     }
     try:
         commands[args.cmd or "open"](args)
