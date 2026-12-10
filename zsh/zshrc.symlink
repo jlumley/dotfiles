@@ -68,3 +68,6 @@ for share in $zsh_shares; do
     source $share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh && break
 done
 unset share zsh_shares
+
+# cloudplatform: add Shopify clusters to your local kubernetes config
+export KUBECONFIG=${KUBECONFIG:+$KUBECONFIG:}/Users/jeremy.lumley/.kube/config:/Users/jeremy.lumley/.kube/config.shopify.cloudplatform
