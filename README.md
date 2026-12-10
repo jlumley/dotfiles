@@ -91,14 +91,18 @@ tells you how it went, or asks you when it needs a decision.
 - **Talking to it.** `prefix+a` opens shepherd in a popup over whatever you're doing, and
   `ctrl+b q` puts it away; `shepherd` in a shell switches to its workspace instead. Either
   starts it if it isn't running.
-- **The board.** `prefix+shift+a` opens `shepherd board --watch` in a popup (`q` or `esc`
-  puts it away): one screen on what needs you (blocked, up for review, gone, stalled,
-  working on without a report, over budget), what is working, who is idle and what closed
-  today, and for a task in a git checkout its branch, commits beyond main, uncommitted
-  files and whether it is pushed. It reads the ledger, one herdr snapshot and local git
-  refs and calls no model, takes no lock and writes nothing, so it costs nothing to leave
-  open. `shepherd board` prints it once and `--json` gives scripts the same data. herdr's
-  sidebar is full (Spotify and the to-dos use its 16 rows), so it is a popup, not a panel.
+- **The board.** In shepherd's workspace, a narrow pane on the right of its chat (about a
+  third of it, 44 to 64 columns) runs `shepherd board --watch`: one screen on what needs
+  you (blocked, up for review, gone, stalled, working on without a report, over budget),
+  what is working, who is idle and what closed today, and for a task in a git checkout its
+  branch, commits beyond main, uncommitted files and whether it is pushed. It reads the
+  ledger, one herdr snapshot and local git refs and calls no model, takes no lock and
+  writes nothing, so it costs nothing to leave open. `shepherd` and `prefix+a` put the
+  pane there when it is missing, once and without taking focus from the chat; `shepherd
+  board --dock` adds it to a session that is already running, and `--undock` (or `q` in
+  the pane) puts it away without touching shepherd. It is a pane because herdr's sidebar
+  rows are full (Spotify and the to-dos use its 16). `shepherd board` prints it once in
+  any terminal, and `--json` gives scripts the same data.
 - **What it does.** It knows who is doing what (`shepherd agents`), hands work to an
   agent already on that project or starts one in a new tab, in its own git worktree if
   another agent is in the checkout (`shepherd send`, `shepherd spawn`). Each hand-off is

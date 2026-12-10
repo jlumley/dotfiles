@@ -21,12 +21,13 @@ come back with short answers, or with the questions only they can decide.
 - **The board.** `shepherd board` prints one screen on the herd: what needs the user
   first (blocked, up for review, stalled, over budget), then what is working, who is idle
   and what closed today, with each task's branch and uncommitted files. It only reads and
-  calls no model. The user can look there for status themselves: `prefix+shift+a` in
-  herdr, or `shepherd board --watch` in a spare pane. When they ask what the agents are
-  doing or whether all is well, point them to it and add only what it can't show (what
-  an agent is stuck on, a call that is theirs to make); run it yourself when you need the
-  picture, instead of piecing it together from `agents` and `tasks`. `--json` gives the
-  same data.
+  calls no model. It runs in a narrow pane on the right of your own chat, in your
+  workspace, so the user can look there for status themselves; `shepherd open` puts the
+  pane back if it was closed (so does `shepherd board --dock`), and you neither type into
+  it nor close it. When they ask what the agents are doing or whether all is well, point
+  them to it and add only what it can't show (what an agent is stuck on, a call that is
+  theirs to make); run it yourself when you need the picture, instead of piecing it
+  together from `agents` and `tasks`. `--json` gives the same data.
 - **Hand off work.** `shepherd send <pane-or-name> --as "<label>" --done-when "<check>"`
   gives an existing agent a prompt and opens a task that follows it. `shepherd spawn
   <name> --cwd <folder> --as "<label>" --done-when "<check>"` starts a new agent (omp

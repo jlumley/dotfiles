@@ -54,24 +54,13 @@ width = "80%"
 height = "80%"
 
 # prefix+a: shepherd (shepherd/), the chief of staff for the other agents, in a popup over
-# whatever you're doing; starts it first if it isn't running. ctrl+b q puts it away.
+# whatever you're doing; starts it first if it isn't running, with the board (shepherd board
+# --help) docked in a narrow pane beside it in its workspace. ctrl+b q puts it away.
 [[keys.command]]
 key = "prefix+a"
 type = "popup"
 command = "\"$HOME/.local/bin/shepherd\" popup"
 description = "shepherd"
-width = "80%"
-height = "80%"
-
-# prefix+shift+a: the shepherd board (shepherd board --help), one screen on what the agents are
-# doing and what needs you, redrawn every 5s, in a popup. q or esc puts it away. It only
-# reads, so it costs nothing to leave open. The sidebar's 16 rows are full (Spotify and the
-# to-dos), so the board is a popup rather than a panel.
-[[keys.command]]
-key = "prefix+shift+a"
-type = "popup"
-command = "\"$HOME/.local/bin/shepherd\" board --watch"
-description = "shepherd board"
 width = "80%"
 height = "80%"
 
