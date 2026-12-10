@@ -7,8 +7,12 @@ import importlib.util
 import io
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -37,6 +41,9 @@ class Clock:
 
     def sleep(self, seconds):
         self.now += seconds
+
+    def monotonic(self):
+        return self.now
 
 
 class FakeHerdr:
@@ -926,6 +933,464 @@ class Reconciling(Base):
         self.tick()
         self.assertEqual((self.tasks()["t1"]["state"], len(self.herdr.prompts)), ("sent", 2))
         self.assertEqual(self.notes(), [])
+
+
+class Tty(io.StringIO):
+    """Standard output that is a terminal."""
+
+    def isatty(self):
+        return True
+
+
+class Board(Base):
+    """shepherd board: one screen on the herd from the ledger, herdr and git. It only reads."""
+
+    def setUp(self):
+        super().setUp()
+        self.herdr.add("w1:p3", name="gamma")
+        self.herdr.add("w1:p4", name="delta")
+        self.checkouts = {}  # folder -> what git says of it
+        env = mock.patch.dict(os.environ, {"TZ": "UTC", "COLUMNS": "100", "LINES": "40"})
+        self.addCleanup(time.tzset)  # runs last, with the environment back
+        env.start()
+        os.environ.pop("NO_COLOR", None)  # the user's own setting is no test's business
+        self.addCleanup(env.stop)
+        time.tzset()
+        git = mock.patch.object(sh, "git_state", lambda folder, until: self.checkouts.get(folder))
+        git.start()
+        self.addCleanup(git.stop)
+
+    def send(self, agent, label, *argv):
+        self.ok("send", agent, "--as", label, *argv, "do it")
+
+    def text(self, *argv):
+        return self.ok("board", *argv)
+
+    def data(self):
+        return json.loads(self.ok("board", "--json"))
+
+    def rows(self, text):
+        """The ids of a board's task rows, in order."""
+        return [line.split()[0] for line in text.splitlines() if re.match(r"t\d+ ", line)]
+
+    def watch(self, *argv, frames=3, change=None):
+        """`board --watch` on a terminal, left with ctrl-c once it has slept this many times:
+        what it wrote and the seconds it slept. change(n) runs as the n-th sleep ends."""
+        out, slept = Tty(), []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            self.clock.now += seconds
+            if change:
+                change(len(slept))
+            if len(slept) == frames:
+                raise KeyboardInterrupt
+
+        argv = ["shepherd", "board", "--watch", *argv]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "stdin", io.StringIO()):
+            with mock.patch.dict(os.environ, {"NO_COLOR": "1"}), mock.patch.object(self.clock, "sleep", sleep):
+                with redirect_stdout(out):
+                    sh.main()
+        return out.getvalue(), slept
+
+    def test_what_needs_the_user_comes_first_the_most_pressing_first(self):
+        self.send("alpha", "over budget", "--budget", "30m")
+        self.send("beta", "asks")
+        self.send("gamma", "finished")
+        self.send("delta", "steady")
+        self.later(31 * 60)
+        self.ok("report", "t1", "progress", "still going")
+        self.ok("report", "t2", "blocked", "Which DB?")
+        self.ok("report", "t3", "done", "it is done")
+        self.ok("report", "t4", "progress", "tests pass")
+        text = self.text()
+        self.assertEqual(self.rows(text), ["t2", "t3", "t1", "t4"])
+        marks = ["NEEDS YOU 3", "\nt2 ", "\nt3 ", "\nt1 ", "WORKING 1", "\nt4 "]
+        positions = [text.index(mark) for mark in marks]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("over budget 31m of 30m", text)
+        b = self.data()
+        self.assertEqual(
+            [(i["id"], i["attention"][0]["kind"]) for i in b["needs_you"]],
+            [("t2", "blocked"), ("t3", "review"), ("t1", "budget")],
+        )
+        self.assertEqual([i["id"] for i in b["working"]], ["t4"])
+        self.assertNotIn("unreachable", text)
+
+    def test_a_blocked_task_shows_the_first_line_of_its_question_and_how_long(self):
+        self.send("alpha", "pick a db")
+        self.ok("report", "t1", "blocked", stdin="Which DB? A or B.\nDefault: A.\n")
+        self.later(300)
+        text = self.text()
+        self.assertIn("blocked 5m", text)
+        self.assertIn("asks: Which DB? A or B.", text)
+        self.assertNotIn("Default: A.", text)
+        self.assertEqual(self.data()["needs_you"][0]["asks"], "Which DB? A or B.")
+
+    def test_a_task_up_for_review_says_how_long_and_what_it_reported(self):
+        self.ok("send", "alpha", "--as", "x", "fix it")
+        self.ok("send", "beta", "--as", "y", "fix it too")
+        self.ok("report", "t1", "done", stdin="Fixed the flake;\nsuite green.\n")
+        self.ok("report", "t2", "failed", "the API is down")
+        self.later(25 * 60)
+        text = self.text()
+        self.assertRegex(text, r"(?m)^t1\s+alpha/one\s+x\s+review 25m$")
+        self.assertRegex(text, r"(?m)^t2\s+beta/one\s+y\s+review 25m$")
+        self.assertIn("\n     Fixed the flake; suite green.\n", text)  # the ledger keeps a report as one line
+        self.assertIn("\n     failed: the API is down\n", text)
+
+    def test_agents_waiting_on_an_approval_are_listed_once_with_or_without_a_task(self):
+        self.send("alpha", "x")
+        self.status("w1:p1", "blocked")
+        self.herdr.agents["w1:p2"]["agent_status"] = "blocked"  # beta has no task
+        b = self.data()
+        self.assertEqual([(i["id"], i["name"], i["blocked_by"]) for i in b["needs_you"]], [("t1", "alpha", "approval"), (None, "beta", "approval")])
+        self.assertEqual([i["name"] for i in b["idle"]], ["gamma", "delta"])
+        text = self.text()
+        self.assertEqual(text.count("waiting on an approval or a question in its pane"), 2)
+
+    def test_a_stalled_task_is_listed_with_how_long_its_screen_has_been_still(self):
+        self.send("alpha", "x")
+        self.herdr.screens["w1:p1"] = "compiling the parser"
+        self.later(30)
+        self.ok("tick")
+        self.later(sh.STALL_AFTER)
+        self.ok("tick")
+        [item] = self.data()["needs_you"]
+        self.assertEqual([(a["kind"], a["for"]) for a in item["attention"]], [("stalled", sh.STALL_AFTER)])
+        self.assertIn("stalled 10m", self.text())
+
+    def test_a_task_that_works_on_without_a_report_or_never_took_up_its_prompt_is_listed(self):
+        self.herdr.starts = None
+        self.send("alpha", "unanswered")
+        self.herdr.starts = "working"
+        self.send("beta", "silent")
+        self.later(sh.ACK_TIMEOUT)
+        self.assertEqual([(i["id"], i["attention"][0]["kind"]) for i in self.data()["needs_you"]], [("t1", "unanswered")])
+        self.later(sh.LOOP_AFTER)
+        b = self.data()
+        self.assertEqual([(i["id"], [a["kind"] for a in i["attention"]]) for i in b["needs_you"]], [("t1", ["unanswered"]), ("t2", ["silent"])])
+        self.assertIn("no report 21m", self.text())
+
+    def test_a_task_that_failed_by_itself_is_listed_as_gone_until_closed(self):
+        self.send("alpha", "x")
+        self.event("pane_closed", "w1:p1")
+        self.later(600)
+        text = self.text()
+        self.assertIn("gone 10m", text)
+        self.assertIn("its pane was closed", text)
+        self.ok("close", "t1")
+        self.assertIn("CLOSED TODAY 1", self.text())
+        self.assertEqual(self.data()["needs_you"], [])
+
+    def test_quiet_working_tasks_are_one_line_each_with_time_budget_model_and_last_report(self):
+        self.ok("send", "alpha", "--as", "parser", "--budget", "2h", "fix it")
+        self.later(35 * 60)
+        self.ok("report", "t1", "progress", stdin="Lexer done.\nParser next.\n")
+        self.later(120)
+        state = json.loads((self.dir / "state.json").read_text())
+        state["tasks"][0]["model"] = "anthropic/claude-sonnet-4-5"
+        (self.dir / "state.json").write_text(json.dumps(state))
+        text = self.text()
+        [line] = [l for l in text.splitlines() if l.startswith("t1 ")]
+        for part in ("alpha/one", "parser", "working 37m", "37m of 2h", "sonnet", "2m ago: Lexer done."):
+            self.assertIn(part, line)
+        self.assertNotIn("Parser next.", text)
+
+    def test_agents_with_no_open_task_are_idle(self):
+        self.send("alpha", "x")
+        b = self.data()
+        self.assertEqual([(i["name"], i["status"]) for i in b["idle"]], [("beta", "idle"), ("gamma", "idle"), ("delta", "idle")])
+        text = self.text()
+        self.assertIn("IDLE 3", text)
+        self.assertRegex(text, r"(?m)^beta/one\s+idle\s+omp\s+")
+        self.assertNotRegex(text, r"(?m)^alpha/one\s+idle")
+
+    def test_tasks_closed_today_come_with_their_outcome_and_the_first_line_of_the_result(self):
+        self.send("alpha", "fix flake")
+        self.send("beta", "write doc")
+        self.send("gamma", "old idea")
+        self.ok("close", "t1", "--result", "fixed the flake\nsecond line")
+        self.later(60)
+        self.ok("close", "t2", "--failed", "--result", "gave up")
+        self.later(60)
+        self.ok("forget", "t3")
+        text = self.text()
+        self.assertIn("CLOSED TODAY 3", text)
+        self.assertEqual(self.rows(text), ["t3", "t2", "t1"])  # the latest first
+        self.assertRegex(text, r"(?m)^t1\s+fix flake\s+done 08:00\s+fixed the flake$")
+        self.assertRegex(text, r"(?m)^t2\s+write doc\s+failed 08:01\s+gave up$")
+        self.assertRegex(text, r"(?m)^t3\s+old idea\s+cancelled 08:02")
+        self.assertNotIn("second line", text)
+        self.assertEqual([c["outcome"] for c in self.data()["closed_today"]], ["cancelled", "failed", "done"])
+        self.later(2 * 86400)
+        self.assertEqual(self.data()["closed_today"], [])
+        self.assertNotIn("CLOSED TODAY", self.text())
+
+    def test_without_herdr_the_board_shows_the_ledger_and_says_so(self):
+        self.send("alpha", "x")
+        self.herdr.down = True
+        text = self.text()
+        self.assertIn("herdr is unreachable, so this is the ledger alone", text)
+        self.assertIn("idle agents are unknown: herdr didn't answer", text)
+        self.assertIn("idle ? · closed 0", text)
+        self.assertEqual(self.rows(text), ["t1"])
+        b = self.data()
+        self.assertEqual((b["herdr"]["ok"], b["idle"]), (False, []))
+        self.assertIn("didn't answer", b["herdr"]["error"])
+        self.assertNotIn("IDLE", text)
+        with mock.patch.object(sh, "herdr", side_effect=FileNotFoundError(2, "No such file or directory", "herdr")):
+            self.assertIn("herdr is unreachable", self.text())
+
+    def test_an_empty_ledger_makes_an_empty_board(self):
+        text = self.text()
+        self.assertIn("NEEDS YOU  nothing", text)
+        self.assertEqual(self.rows(text), [])
+        b = self.data()
+        self.assertEqual((b["needs_you"], b["working"], b["closed_today"]), ([], [], []))
+        self.assertEqual(len(b["idle"]), 4)
+
+    def test_lines_are_cut_to_the_width_of_the_terminal_and_never_wrap(self):
+        self.send("alpha", " ".join(["a task with a very long label"] * 4), "--budget", "3h")
+        self.send("beta", "日本語のとても長いラベル" * 3)
+        self.ok("report", "t1", "blocked", "A question that goes on and on " * 8)
+        self.ok("close", "t2", "--result", "an outcome that goes on and on " * 8)
+        for width in (30, 40, 60, 100, 160):
+            with mock.patch.dict(os.environ, {"COLUMNS": str(width)}):
+                text = self.text()
+            self.assertEqual([line for line in text.splitlines() if sh.cells(line) > width], [], width)
+        with mock.patch.dict(os.environ, {"COLUMNS": "40"}):
+            self.assertIn("…", self.text())
+        t1 = self.data()["needs_you"][0]
+        self.assertEqual(t1["label"], self.tasks()["t1"]["label"])  # --json is not cut
+        self.assertGreater(len(t1["label"]), 40)
+        self.assertTrue(t1["asks"].startswith("A question that goes on and on A question"))
+
+    def test_the_closed_tasks_are_cut_to_leave_one_screen(self):
+        b = self.data()
+        b["idle"] = []
+        b["closed_today"] = [{"id": f"t{n}", "label": "x", "outcome": "done", "closed_at": START, "result": "ok"} for n in range(12)]
+        shown = [sh.paint(line, 100, False) for line in sh.render(b, 100, rows=10)]
+        self.assertEqual(len(shown), 10 - 1)  # a free last row
+        self.assertEqual(shown[-1], "+9 more: shepherd tasks --closed")
+        self.assertEqual([line.split()[0] for line in shown[-4:-1]], ["t0", "t1", "t2"])
+        self.assertEqual(len(sh.render(b, 100)), 3 + 2 + 12)  # off a terminal nothing is cut
+
+    def test_json_is_the_same_data_in_a_fixed_shape(self):
+        self.send("alpha", "x")
+        self.send("beta", "y")
+        self.ok("report", "t2", "blocked", "Which?")
+        self.herdr.agents["w1:p3"]["agent_status"] = "blocked"
+        self.ok("close", "t1", "--result", "ok")
+        self.send("alpha", "z")
+        self.assertEqual(self.data()["notes_waiting"], 1)  # the question t2 asked, not yet taken in
+        self.assertIn("notes undelivered 1", self.text())
+        self.notes()
+        out = self.text("--json")
+        self.assertNotIn("\033", out)
+        b = json.loads(out)
+        self.assertEqual(list(b), ["at", "herdr", "needs_you", "working", "idle", "closed_today", "notes_waiting"])
+        self.assertEqual((b["at"], b["herdr"], b["notes_waiting"]), (START, {"ok": True, "error": None}, 0))
+        shape = sorted(sh.blank_item())
+        self.assertEqual([sorted(i) for i in b["needs_you"]], [shape, shape])  # a task, and an agent with none
+        self.assertEqual(sorted(b["working"][0]), shape)
+        self.assertEqual(sorted(b["idle"][0]), ["cwd", "kind", "name", "pane", "status", "tab", "title"])
+        self.assertEqual(sorted(b["closed_today"][0]), ["closed_at", "id", "label", "outcome", "result"])
+        self.assertEqual(b["needs_you"][0]["asks"], "Which?")
+
+    def test_the_board_writes_nothing_takes_no_lock_and_prompts_nobody(self):
+        self.send("alpha", "x")
+        self.herdr.calls.clear()
+        files = lambda: {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.dir.rglob("*") if p.is_file()}
+        before = files()
+        with mock.patch.object(sh.fcntl, "flock", side_effect=AssertionError("the board took the lock")):
+            self.text()
+            self.text("--json")
+        self.assertEqual(files(), before)
+        self.assertEqual(self.herdr.calls, [("api", "snapshot")] * 2)
+        self.assertEqual(len(self.herdr.prompts), 1)
+
+    def test_a_task_in_a_checkout_shows_its_branch_commits_changes_and_remote(self):
+        self.herdr.agents["w1:p2"]["cwd"] = "/notes"
+        folders = {"/work": ("/work", "main"), "/notes": (None, None)}
+        with mock.patch.object(sh, "checkout", lambda cwd: folders[cwd]):
+            self.send("alpha", "x")
+            self.send("beta", "y")
+        git = {"branch": "shepherd-board", "default": "origin/main", "ahead": 3, "uncommitted": 2, "remote": "origin", "on_remote": False, "unpushed": None}
+        self.checkouts["/work"] = git
+        with mock.patch.dict(os.environ, {"COLUMNS": "200"}):
+            text = self.text()
+        [alpha] = [l for l in text.splitlines() if l.startswith("t1 ")]
+        [beta] = [l for l in text.splitlines() if l.startswith("t2 ")]
+        self.assertTrue(alpha.endswith("shepherd-board +3 ~2 not pushed"), alpha)
+        self.assertNotIn("pushed", beta)
+        b = self.data()
+        self.assertEqual([(i["id"], i["folder"], i["git"]) for i in b["working"]], [("t1", "/work", git), ("t2", "/notes", None)])
+
+    def test_git_in_a_few_words(self):
+        git = {"branch": "b", "ahead": 0, "uncommitted": 0, "on_remote": True, "unpushed": 0}
+        self.assertEqual(sh.git_text(git), "b pushed")
+        self.assertEqual(sh.git_text({**git, "ahead": 2, "uncommitted": 3, "unpushed": 1}), "b +2 ~3 1 to push")
+        self.assertEqual(sh.git_text({**git, "on_remote": False}), "b not pushed")
+        self.assertEqual(sh.git_text({**git, "on_remote": None}), "b")  # no remote, or git was too slow to say
+        self.assertEqual(sh.git_text({**git, "branch": None, "on_remote": None}), "detached")
+        self.assertEqual(sh.git_text({**git, "branch": "x" * 50})[:28], "x" * 27 + "…")
+        self.assertEqual(sh.git_text(None), "")
+
+    def test_colour_only_on_a_terminal_and_not_with_no_color(self):
+        self.send("alpha", "x")
+
+        def board(out):
+            with mock.patch.object(sys, "argv", ["shepherd", "board"]), redirect_stdout(out):
+                sh.main()
+            return out.getvalue()
+
+        self.assertIn("\033[1mshepherd board\033[0m", board(Tty()))
+        self.assertNotIn("\033", board(io.StringIO()))
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self.assertNotIn("\033", board(Tty()))
+
+    def test_watch_draws_the_board_over_itself_every_5s_until_interrupted(self):
+        self.send("alpha", "x")
+        out, slept = self.watch(change=lambda n: n == 1 and self.ok("report", "t1", "blocked", "Which DB?"))
+        self.assertEqual(slept, [5.0, 5.0, 5.0])
+        frames = out.split("\033[H")[1:]
+        self.assertEqual(len(frames), 3)
+        self.assertTrue(all(frame.endswith("\033[K\033[J") for frame in frames[:-1]))
+        self.assertEqual([re.search(r"shepherd board\s+(\S+)", frame).group(1) for frame in frames], ["08:00:00", "08:00:05", "08:00:10"])
+        self.assertIn("WORKING 1", frames[0])
+        self.assertNotIn("asks:", frames[0])
+        self.assertIn("asks: Which DB?", frames[1])  # what changed between frames shows
+        self.assertTrue(out.endswith("\033[J\n"))  # the prompt comes back on a line of its own
+
+    def test_watch_stops_a_cell_short_of_the_edge_so_the_erase_after_a_line_takes_nothing(self):
+        self.send("alpha", "x")
+        self.ok("report", "t1", "progress", "x" * 300)
+        widest = lambda text: max(sh.cells(line) for line in re.sub(r"\033\[[KJ]", "", text).splitlines())
+        self.assertEqual(widest(self.text()), 100)  # looking once fills the line
+        self.assertEqual(widest(self.watch(frames=1)[0]), 99)
+
+    def test_watch_takes_the_seconds_to_wait(self):
+        self.assertEqual(self.watch("2.5", frames=2)[1], [2.5, 2.5])
+        for bad in ("0", "soon", "5000"):
+            self.assertIn("2", self.fails("board", "--watch", bad))
+        self.assertIn("2", self.fails("board", "--watch", "--json"))
+
+    def test_watch_needs_a_terminal(self):
+        self.assertIn("redraws a terminal", self.fails("board", "--watch"))
+
+    def test_watch_never_draws_past_the_bottom_of_the_window(self):
+        for agent in ("alpha", "beta", "gamma", "delta"):
+            self.send(agent, agent)
+        with mock.patch.dict(os.environ, {"LINES": "6"}):
+            out, _ = self.watch(frames=1)
+        shown = out.split("\033[H")[1].replace("\033[J", "").rstrip("\n").split("\033[K\n")
+        self.assertEqual(len(shown), 6)
+        self.assertIn("more lines than this window has", shown[-1])
+
+
+@unittest.skipUnless(shutil.which("git"), "git is needed")
+class Checkouts(unittest.TestCase):
+    """git_state() on real repositories: local files and refs only, nothing written."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        env = mock.patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.repo = self.root / "work"
+        self.git("init", "--bare", "-b", "main", "origin.git")
+        self.git("clone", "origin.git", "work")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main", cwd=self.repo)
+        self.commit("first")
+        self.git("push", "-u", "origin", "main", cwd=self.repo)
+
+    def git(self, *argv, cwd=None):
+        subprocess.run(["git", *argv], cwd=cwd or self.root, check=True, capture_output=True)
+
+    def commit(self, name, repo=None):
+        repo = repo or self.repo
+        (repo / f"{name}.txt").write_text(name)
+        self.git("add", ".", cwd=repo)
+        self.git("commit", "-m", name, cwd=repo)
+
+    def state(self, repo=None):
+        return sh.git_state(str(repo or self.repo), time.monotonic() + 30)
+
+    def test_a_pushed_branch_with_nothing_to_commit(self):
+        self.assertEqual(self.state(), {
+            "branch": "main", "default": "origin/main", "ahead": 0, "uncommitted": 0,
+            "remote": "origin", "on_remote": True, "unpushed": 0,
+        })
+
+    def test_a_branch_counts_its_commits_beyond_main_and_the_files_not_committed(self):
+        self.git("checkout", "-b", "feature/x", cwd=self.repo)
+        self.commit("one")
+        self.commit("two")
+        (self.repo / "one.txt").write_text("changed")
+        (self.repo / "new.txt").write_text("new")
+        s = self.state()
+        self.assertEqual((s["branch"], s["ahead"], s["uncommitted"], s["on_remote"], s["unpushed"]), ("feature/x", 2, 2, False, None))
+
+    def test_a_branch_on_the_remote_says_how_many_commits_it_lacks(self):
+        self.git("checkout", "-b", "feature/x", cwd=self.repo)
+        self.commit("one")
+        self.git("push", "origin", "feature/x", cwd=self.repo)
+        s = self.state()
+        self.assertEqual((s["on_remote"], s["remote"], s["unpushed"], s["ahead"]), (True, "origin", 0, 1))
+        self.commit("two")
+        s = self.state()
+        self.assertEqual((s["on_remote"], s["unpushed"], s["ahead"]), (True, 1, 2))
+
+    def test_the_default_branch_is_the_one_the_remote_head_names(self):
+        self.git("push", "origin", "main:trunk", cwd=self.repo)
+        self.git("fetch", "origin", cwd=self.repo)
+        self.git("remote", "set-head", "origin", "trunk", cwd=self.repo)
+        self.git("checkout", "-b", "feature", cwd=self.repo)
+        self.commit("one")
+        s = self.state()
+        self.assertEqual((s["default"], s["ahead"]), ("origin/trunk", 1))
+
+    def test_a_repository_with_no_remote_has_no_word_on_pushing(self):
+        alone = self.root / "alone"
+        self.git("init", "-b", "main", "alone")
+        self.commit("first", alone)
+        s = self.state(alone)
+        self.assertEqual((s["branch"], s["default"], s["ahead"], s["on_remote"], s["remote"]), ("main", "main", 0, None, None))
+
+    def test_a_detached_head_has_no_branch(self):
+        self.git("checkout", "--detach", cwd=self.repo)
+        s = self.state()
+        self.assertEqual((s["branch"], s["on_remote"], s["remote"]), (None, None, None))
+
+    def test_a_folder_that_is_not_a_checkout_has_no_state(self):
+        (self.root / "plain").mkdir()
+        self.assertIsNone(self.state(self.root / "plain"))
+        self.assertIsNone(self.state(self.root / "missing"))
+        found = sh.git_states([str(self.repo), str(self.root / "plain"), None, str(self.repo)])
+        self.assertEqual(sorted(found), sorted([str(self.repo), str(self.root / "plain")]))
+        self.assertEqual((found[str(self.repo)]["branch"], found[str(self.root / "plain")]), ("main", None))
+
+    def test_git_that_is_slow_leaves_the_state_out(self):
+        with mock.patch.object(sh.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)):
+            self.assertIsNone(self.state())
+        with mock.patch.object(sh.subprocess, "run") as run:
+            self.assertIsNone(sh.git_state(str(self.repo), time.monotonic() - 1))  # out of time before it starts
+        run.assert_not_called()
+
+    def test_looking_changes_nothing_in_the_checkout(self):
+        (self.repo / "new.txt").write_text("new")
+        index = self.repo / ".git" / "index"
+        before = (index.read_bytes(), index.stat().st_mtime_ns)
+        self.state()
+        self.assertEqual((index.read_bytes(), index.stat().st_mtime_ns), before)
+        self.assertFalse((self.repo / ".git" / "index.lock").exists())
 
 
 class OldState(Base):

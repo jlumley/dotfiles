@@ -22,6 +22,10 @@ when there is news:
 - Notes are files in ~/.local/state/shepherd/inbox. shepherd.ts, an omp extension, hands
   them to shepherd's session as a message queued behind any turn in progress, so a note
   never interrupts shepherd or mixes with what you are typing to it.
+- `shepherd board` is a dashboard for the user to look at: what needs them, what is under
+  way, who is idle, what closed today. It reads the ledger, one herdr snapshot and local
+  git refs, and writes nothing, takes no lock and calls no model, so it costs nothing to
+  leave open (`--watch`); `--json` gives scripts the same data.
 
 A task is a ledger entry: what was sent to whom, and what became of it. It goes sent ->
 working <-> blocked -> review -> done, failed or cancelled. An agent ending its turn puts
@@ -41,14 +45,18 @@ import itertools
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import termios
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tty import setcbreak
 
 NAME = "shepherd"  # its herdr agent name and workspace label
 HOME = Path.home() / ".local/share/shepherd"
@@ -273,6 +281,12 @@ def history():
     except FileNotFoundError:
         pass
     return tasks
+
+
+def closed_tasks(open_tasks):
+    """Closed tasks from the history file, the latest first: those not open again."""
+    current = {t["id"] for t in open_tasks}
+    return sorted((t for t in history().values() if t["id"] not in current), key=lambda t: -(t["closed_at"] or 0))
 
 
 def find(tasks, task_id):
@@ -500,21 +514,25 @@ def cmd_popup(args):
 # --- the herd -------------------------------------------------------------------------
 
 
+def herd(snap):
+    """The agents besides shepherd, each with the label of its tab; those that need the user first."""
+    tabs = {t["tab_id"]: t["label"] for t in snap["tabs"]}
+    agents = sorted((a for a in snap["agents"] if not is_shepherd(a)), key=lambda a: ORDER.get(a["agent_status"], len(ORDER)))
+    return [(a, tabs.get(a["tab_id"], "?")) for a in agents]
+
+
 def cmd_agents(args):
     snap = herdr("api", "snapshot")["snapshot"]
-    tabs = {t["tab_id"]: t["label"] for t in snap["tabs"]}
     with state() as data:
         tasks = {t["pane"]: f"task {t['id']} {t['state']}" for t in data["tasks"] if t["state"] in OPEN}
     lines = []
-    for a in sorted(snap["agents"], key=lambda a: ORDER.get(a["agent_status"], len(ORDER))):
-        if is_shepherd(a):
-            continue
+    for a, tab in herd(snap):
         extra = [f"name {a['name']}"] if a.get("name") else []
         if a["pane_id"] in tasks:
             extra.append(tasks[a["pane_id"]])
         if a["pane_id"] == snap.get("focused_pane_id"):
             extra.append("the user is in this pane")
-        line = f'{a["pane_id"]}  {a["agent_status"]:<7}  {a["agent"]:<6}  tab "{tabs.get(a["tab_id"], "?")}"  {title(a)}  ({a.get("cwd") or "?"})'
+        line = f'{a["pane_id"]}  {a["agent_status"]:<7}  {a["agent"]:<6}  tab "{tab}"  {title(a)}  ({a.get("cwd") or "?"})'
         lines.append(line + (f"  [{', '.join(extra)}]" if extra else ""))
     print("\n".join(lines) if lines else "No agents are running besides you.")
 
@@ -814,8 +832,7 @@ def cmd_tasks(args):
                 f'last exit {c["exit"]}: {c["command"]}'
             )
     if args.closed or args.all:
-        current = {t["id"] for t in tasks}
-        closed = sorted((t for t in history().values() if t["id"] not in current), key=lambda t: -t["closed_at"])
+        closed = closed_tasks(tasks)
         lines += [task_line(t, now) for t in closed[:SHOW_CLOSED]]
     waiting = len(list(INBOX.glob("*.txt"))) if INBOX.exists() else 0
     if waiting:
@@ -1042,6 +1059,37 @@ def cmd_report(args):
 
 # --- the board ----------------------------------------------------------------------------
 
+# One screen on how the herd is doing, for the user to look at; no model is in the way. It
+# reads the ledger without the state lock and takes one herdr snapshot; it writes nothing.
+BOARD_HERDR_TIMEOUT = 2  # seconds the board waits on herdr
+GIT_TIMEOUT = 1  # seconds the board gives git, for all its lookups together
+GAP = 2  # cells between a table's columns
+FIXED = 99  # a column floor that keeps the column whole
+SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
+# What can want the user, the most pressing first: a task's state, then what the watch notes.
+PRESSING = ("blocked", "review", "gone", "unanswered", "stalled", "silent", "budget")
+OUTCOME_STYLE = {"done": "green", "failed": "red", "cancelled": "dim"}
+
+BOARD_HELP = """\
+One screen on how the herd is doing, for the user to look at. It reads the ledger, one herdr
+snapshot and local git refs; it writes nothing, takes no lock, prompts no agent and calls no
+model, so it costs nothing to leave open.
+
+  NEEDS YOU  tasks that are blocked (with the question), up for review or gone, or that the
+             watch flagged (stalled, working long without a report, over budget, prompt not
+             taken up), each with how long
+  WORKING    the other open tasks: agent and tab, label, time in state, budget used, model,
+             last report with its age
+  IDLE       agents with no open task
+  CLOSED     tasks closed today: outcome and result
+
+A task in a git checkout ends in its branch, +commits beyond the default branch, ~files not
+committed, and whether the branch is pushed, as far as local refs say (nothing is fetched).
+Long lines are cut to the terminal's width. If herdr can't be reached the board says so and
+shows the ledger. Colour only on a terminal, and not with NO_COLOR set. While watching, q or
+esc leaves and any other key draws again at once.
+"""
+
 
 def look():
     """The state as last saved, read without the lock and left as it is, so that looking
@@ -1057,10 +1105,498 @@ def look():
     return data
 
 
+def tidy(text):
+    """text as one printable line: whitespace runs as a space, control and private-use
+    characters (the icons of an icon font) left out."""
+    return " ".join("".join(c for c in text if c.isspace() or unicodedata.category(c)[0] != "C").split())
+
+
+def first_line(text):
+    """The first line of text that has anything in it, tidied; "" if none has."""
+    return next((line for line in map(tidy, (text or "").splitlines()) if line), "")
+
+
+def cells(text):
+    """The terminal cells text takes: two for a wide character, none for a combining one."""
+    def width(c):
+        if unicodedata.category(c) in ("Mn", "Me", "Cf"):
+            return 0
+        return 2 if unicodedata.east_asian_width(c) in ("W", "F") else 1
+    return sum(width(c) for c in text)
+
+
+def fit(text, width):
+    """text cut to width cells, ending in … if it was cut."""
+    if cells(text) <= width:
+        return text
+    out, used = "", 0
+    for c in text:
+        if used + cells(c) > width - 1:
+            break
+        out, used = out + c, used + cells(c)
+    return out.rstrip() + "…" if width > 0 else ""
+
+
+def who(name, tab, kind):
+    """An agent in a word: its name, else its kind, and its tab when that adds anything."""
+    label = name or kind
+    return label if not tab or tab == label else f"{label}/{tab}"
+
+
+def agent_of(task, agents):
+    """The agent of a task's kind in its terminal, wherever its pane has moved; None if it has gone."""
+    return next((a for a in agents if a.get("terminal_id") == task["terminal"] and a.get("agent") == task["agent"]), None)
+
+
+def attention(task, now):
+    """What about an open task wants the user, [(kind, since)] the most pressing first: its
+    state, and what the tick's watch (watch()) notes, from the ledger as the tick left it."""
+    state, found = task["state"], []
+    if state in ("blocked", "review"):
+        found.append((state, task["state_at"]))
+    elif state in CLOSED:  # it closed itself, its agent gone, and nobody has taken that in
+        found.append(("gone", task["state_at"]))
+    elif state == "sent" and now - task["state_at"] >= ACK_TIMEOUT:
+        found.append(("unanswered", task["state_at"]))
+    if state == "working" and not (task["quiet_until"] and now < task["quiet_until"]):
+        heard = max(task["last_report_at"] or 0, task["state_at"])
+        if task["stalled"]:
+            found.append(("stalled", max(task["last_change_at"], task["state_at"])))
+        elif not task["bare"] and now - heard >= LOOP_AFTER:
+            found.append(("silent", heard))
+    if state in ("sent", "working") and task["budget"] and now - task["sent_at"] >= task["budget"]:
+        found.append(("budget", task["sent_at"]))
+    return sorted(found, key=lambda f: PRESSING.index(f[0]))
+
+
+def git(folder, until, *argv):
+    """What a local git command prints in folder, less its last newline; None if it fails or
+    isn't done by until (a time.monotonic() reading). It reads files and refs: no network, no
+    lock taken, no daemon started."""
+    left = until - time.monotonic()
+    if left <= 0:
+        return None
+    try:
+        p = subprocess.run(
+            ["git", "-C", folder, "--no-optional-locks", "-c", "core.fsmonitor=false", *argv],
+            capture_output=True, text=True, errors="replace", timeout=left, stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.rstrip("\n") if p.returncode == 0 else None
+
+
+def default_branch(folder, until):
+    """The branch a checkout's work is measured against: the one the remote's HEAD names, else
+    main or master; None if it has none of them."""
+    named = git(folder, until, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    if named:
+        return named
+    have = git(
+        folder, until, "for-each-ref", "--format=%(refname:short)",
+        "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master",
+    )
+    return next((b for b in ("origin/main", "origin/master", "main", "master") if b in (have or "").split()), None)
+
+
+def together(*calls):
+    """The results of calls (functions of no arguments), run side by side: git spends most
+    of its time starting up, so a checkout is quicker asked in parts, all at once."""
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return [future.result() for future in [pool.submit(call) for call in calls]]
+
+
+def remote_state(folder, until, remotes, branch, oid):
+    """Where a branch stands on the remotes, from local refs: (remote, on_remote, unpushed).
+    on_remote is None when there is no remote, or git was too slow to say; unpushed counts the
+    commits the remote's copy lacks."""
+    if not remotes:
+        return None, None, None
+    refs = git(folder, until, "for-each-ref", "--format=%(refname) %(objectname)", *[f"refs/remotes/{r}/{branch}" for r in remotes])
+    if refs is None:
+        return None, None, None
+    if not refs:
+        return None, False, None
+    ref, tip = min((line.split() for line in refs.splitlines()), key=lambda found: not found[0].startswith("refs/remotes/origin/"))
+    count = "0" if tip == oid else git(folder, until, "rev-list", "--count", f"{ref}..HEAD")
+    return next(r for r in remotes if ref == f"refs/remotes/{r}/{branch}"), True, int(count) if count else None
+
+
+def git_state(folder, until):
+    """A folder's git checkout as the board shows it, from local files and refs: the branch;
+    ahead, its commits beyond the default branch; uncommitted, the files changed or new; and
+    where the branch stands on the remote. None if folder isn't a checkout."""
+    status, base, listed = together(
+        lambda: git(folder, until, "status", "--porcelain=v2", "--branch"),
+        lambda: default_branch(folder, until),
+        lambda: git(folder, until, "remote"),
+    )
+    if status is None:
+        return None
+    head = oid = None
+    uncommitted = 0
+    for line in status.splitlines():
+        if line.startswith("# branch.head "):
+            head = line.split(" ", 2)[2]
+        elif line.startswith("# branch.oid "):
+            oid = line.split(" ", 2)[2]
+        elif not line.startswith("#"):
+            uncommitted += 1
+    branch = None if head in (None, "(detached)") else head
+    ahead, (remote, on_remote, unpushed) = together(
+        lambda: git(folder, until, "rev-list", "--count", f"{base}..HEAD") if base else None,
+        lambda: remote_state(folder, until, (listed or "").split(), branch, oid) if branch else (None, None, None),
+    )
+    return {
+        "branch": branch, "default": base, "ahead": int(ahead) if ahead else None, "uncommitted": uncommitted,
+        "remote": remote, "on_remote": on_remote, "unpushed": unpushed,
+    }
+
+
+def git_states(folders):
+    """git_state() of each folder, all at once and within GIT_TIMEOUT in all; a folder that
+    isn't a checkout, or that git was too slow on, maps to None."""
+    folders = sorted({f for f in folders if f})
+    until = time.monotonic() + GIT_TIMEOUT
+    with ThreadPoolExecutor(max_workers=max(1, min(len(folders), 8))) as pool:
+        return dict(zip(folders, pool.map(lambda f: git_state(f, until), folders)))
+
+
+def board_task(task, agent, tab, now):
+    """An open task as the board has it: where it stands, who has it, what it last said."""
+    last = task["reports"][-1] if task["reports"] and task["reports"][-1]["at"] >= task["sent_at"] else None
+    asked = next((r["text"] for r in reversed(task["reports"]) if r["type"] == "blocked"), "")
+    return {
+        "id": task["id"], "label": tidy(task["label"]), "state": task["state"], "state_at": task["state_at"],
+        "in_state": max(0, int(now - task["state_at"])),
+        "name": agent.get("name") if agent else None, "tab": tab or task["tab"], "kind": task["agent"],
+        "pane": agent["pane_id"] if agent else task["pane"], "model": task["model"], "bare": task["bare"],
+        "sent_at": task["sent_at"], "budget": task["budget"], "used": max(0, int(now - task["sent_at"])),
+        "attention": [{"kind": k, "since": s, "for": max(0, int(now - s))} for k, s in attention(task, now)],
+        "blocked_by": task["blocked_by"],
+        "asks": first_line(asked) if task["state"] == "blocked" and task["blocked_by"] == "report" else None,
+        "report": {"type": last["type"], "at": last["at"], "ago": max(0, int(now - last["at"])), "text": first_line(last["text"])} if last else None,
+        "result": first_line(task["result"]) or None, "gone": task["gone"], "folder": task["worktree"] or task["cwd"], "git": None,
+    }
+
+
+def board(now):
+    """What the board shows, as plain data: the open tasks (those that want the user, and
+    the rest), the agents with no task, and the tasks closed today. herdr is asked once; if
+    it can't answer the board says so and goes on with the ledger."""
+    data = look()
+    try:
+        snap = herdr("api", "snapshot", timeout=BOARD_HERDR_TIMEOUT)["snapshot"]
+        problem, pairs = None, herd(snap)
+    except (HerdrError, OSError, ValueError, KeyError) as e:
+        problem, pairs = " ".join(str(e).split()) or "no answer", []
+    agents = [a for a, _ in pairs]
+    tabs = {a["pane_id"]: tab for a, tab in pairs}
+    items = []
+    for task in data["tasks"]:
+        agent = agent_of(task, agents)
+        items.append(board_task(task, agent, tabs.get(agent["pane_id"]) if agent else None, now))
+    states = git_states(i["folder"] for i in items)
+    for i in items:
+        i["git"] = states.get(i["folder"])
+    held = {t["terminal"] for t in data["tasks"] if t["state"] in OPEN}
+    idle, stuck = [], []
+    for a, tab in pairs:
+        if a["terminal_id"] in held:
+            continue
+        who_is = {"pane": a["pane_id"], "name": a.get("name"), "tab": tab, "kind": a["agent"], "label": tidy(title(a))}
+        if a["agent_status"] == "blocked":
+            # An agent waiting on an approval that has no task is as stuck as one that has.
+            stuck.append({
+                **blank_item(), **who_is, "state": "blocked", "blocked_by": "approval",
+                "attention": [{"kind": "blocked", "since": None, "for": None}],
+            })
+        else:
+            idle.append({
+                "pane": a["pane_id"], "name": a.get("name"), "tab": tab, "kind": a["agent"], "status": a["agent_status"],
+                "title": who_is["label"], "cwd": a.get("foreground_cwd") or a.get("cwd"),
+            })
+    needs = sorted(
+        (i for i in items if i["attention"]),
+        key=lambda i: (PRESSING.index(i["attention"][0]["kind"]), -i["attention"][0]["for"], int(i["id"][1:])),
+    )
+    midnight = dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    closed = [
+        {"id": t["id"], "label": tidy(t["label"]), "outcome": t["state"], "closed_at": t["closed_at"],
+         "result": first_line(t["result"]) or None}
+        for t in closed_tasks(data["tasks"]) if (t["closed_at"] or 0) >= midnight
+    ]
+    return {
+        "at": int(now), "herdr": {"ok": problem is None, "error": problem},
+        "needs_you": needs + stuck, "working": sorted((i for i in items if not i["attention"]), key=lambda i: int(i["id"][1:])),
+        "idle": idle, "closed_today": closed, "notes_waiting": len(list(INBOX.glob("*.txt"))) if INBOX.exists() else 0,
+    }
+
+
+def blank_item():
+    """The fields of a task on the board, for an agent that has none."""
+    return {
+        "id": None, "label": "", "state": None, "state_at": None, "in_state": None, "name": None, "tab": None, "kind": None,
+        "pane": None, "model": None, "bare": True, "sent_at": None, "budget": None, "used": None, "attention": [],
+        "blocked_by": None, "asks": None, "report": None, "result": None, "gone": None, "folder": None, "git": None,
+    }
+
+
+# The board as text: lines of (text, style) pieces, which paint() cuts to the terminal's width.
+
+
+def paint(line, width, color):
+    """A line of (text, style) pieces as a string of at most width cells, in colour if asked."""
+    out, used = [], 0
+    for text, style in line:
+        text = fit(text, width - used)
+        used += cells(text)
+        if color and style and text.strip():
+            text = f"\033[{';'.join(SGR[s] for s in style.split())}m{text}\033[0m"
+        out.append(text)
+        if used >= width:
+            break
+    return "".join(out).rstrip()
+
+
+def squeeze(natural, floors, shown, width):
+    """Widths for the columns shown that fit width, cut from the right down to their floors;
+    None if they can't."""
+    widths = {i: natural[i] for i in shown}
+    over = sum(widths.values()) + GAP * (len(shown) - 1) - width
+    for i in reversed(shown):
+        cut = max(0, min(over, widths[i] - floors[i]))
+        widths[i], over = widths[i] - cut, over - cut
+    return widths if over <= 0 else None
+
+
+def table(rows, width, cols):
+    """Rows of (text, style) cells as lines of pieces, in columns GAP cells apart that fit
+    width. cols gives each column's (cap, floor, may_go): the widest it grows, the narrowest
+    it is squeezed to, and whether it may be left out. Squeezing starts at the right; then
+    the columns that may go do, from the right."""
+    natural = [min(max(cells(row[i][0]) for row in rows), cap or 10**6) for i, (cap, _, _) in enumerate(cols)]
+    floors = [min(floor, natural[i]) for i, (_, floor, _) in enumerate(cols)]
+    shown = [i for i in range(len(cols)) if natural[i]]
+    widths = squeeze(natural, floors, shown, width)
+    while widths is None and any(cols[i][2] for i in shown):
+        shown.remove([i for i in shown if cols[i][2]][-1])
+        widths = squeeze(natural, floors, shown, width)
+    widths = widths or {i: floors[i] for i in shown}
+    lines = []
+    for row in rows:
+        line = []
+        for i in shown:
+            text = fit(row[i][0], widths[i])
+            pad = " " * (widths[i] - cells(text) + GAP) if i != shown[-1] else ""
+            line.append((text + pad, row[i][1]))
+        lines.append(line)
+    return lines
+
+
+def why(item):
+    """What wants the user, in a few words, with for how long."""
+    words = {
+        "blocked": "blocked", "review": "review", "gone": "gone", "unanswered": "unanswered", "stalled": "stalled",
+        "silent": "no report",
+    }
+    parts = []
+    for a in item["attention"]:
+        if a["kind"] == "budget":
+            parts.append(f"over budget {span(item['used'])} of {span(item['budget'])}")
+        else:
+            parts.append(words[a["kind"]] + (f" {span(a['for'])}" if a["for"] is not None else ""))
+    return ", ".join(parts)
+
+
+def said(item):
+    """What a task last reported, with its age; if it hasn't, that it hasn't."""
+    report = item["report"]
+    if report:
+        return f"{span(report['ago'])} ago: {report['text']}"
+    return "" if item["bare"] else "no report yet"
+
+
+def detail(item):
+    """What a task that wants the user says for itself: the question it asks, how it ended,
+    or what it last reported."""
+    kind = item["attention"][0]["kind"]
+    if kind == "blocked":
+        if item["asks"]:
+            return f"asks: {item['asks']}"
+        return "waiting on an approval or a question in its pane"
+    if kind == "review":
+        return item["result"] or said(item)
+    if kind == "gone":
+        return item["gone"] or item["result"] or ""
+    return said(item)
+
+
+# Each table's columns as table() takes them: (cap, floor, may_go); FIXED never gives.
+NEEDS_COLS = [(None, FIXED, False), (24, 8, False), (40, 12, False), (None, FIXED, False), (None, FIXED, True)]
+WORKING_COLS = [
+    (None, FIXED, False), (24, 8, False), (40, 12, False), (None, FIXED, False), (None, FIXED, False),
+    (None, FIXED, True), (None, 24, True), (None, FIXED, True),
+]
+IDLE_COLS = [(24, 8, False), (None, FIXED, False), (None, FIXED, True), (48, 12, False), (None, 12, True)]
+CLOSED_COLS = [(None, FIXED, False), (40, 12, False), (None, FIXED, False), (None, 16, True)]
+
+
+def short_path(path):
+    """A folder with the home folder as ~."""
+    home = str(Path.home())
+    return "~" + path[len(home):] if path and (path == home or path.startswith(home + os.sep)) else path or ""
+
+
+def git_text(g):
+    """A checkout in a few words: its branch, +commits beyond the default branch, ~files not
+    committed, and whether it is pushed."""
+    if not g:
+        return ""
+    parts = [fit(g["branch"], 28) if g["branch"] else "detached"]
+    if g["ahead"]:
+        parts.append(f"+{g['ahead']}")
+    if g["uncommitted"]:
+        parts.append(f"~{g['uncommitted']}")
+    if g["on_remote"]:
+        parts.append(f"{g['unpushed']} to push" if g["unpushed"] else "pushed")
+    elif g["on_remote"] is False:
+        parts.append("not pushed")
+    return " ".join(parts)
+
+
+def needs_row(i):
+    return [
+        (i["id"] or "-", "bold"), (who(i["name"], i["tab"], i["kind"]), ""), (i["label"], ""),
+        (why(i), "red" if i["attention"][0]["kind"] in ("blocked", "gone") else "yellow"), (git_text(i["git"]), "dim"),
+    ]
+
+
+def working_row(i):
+    used = f"{span(i['used'])} of {span(i['budget'])}" if i["budget"] else span(i["used"])
+    return [
+        (i["id"], "bold"), (who(i["name"], i["tab"], i["kind"]), ""), (i["label"], ""),
+        (f"{i['state']} {span(i['in_state'])}", ""), (used, ""), (model_name(i["model"]) if i["model"] else "", "dim"),
+        (said(i), "dim"), (git_text(i["git"]), "dim"),
+    ]
+
+
+def idle_row(i):
+    return [
+        (who(i["name"], i["tab"], i["kind"]), ""), (i["status"], "red" if i["status"] == "blocked" else "dim"),
+        (i["kind"], "dim"), (i["title"], ""), (short_path(i["cwd"]), "dim"),
+    ]
+
+
+def closed_row(i):
+    at = dt.datetime.fromtimestamp(i["closed_at"]).strftime("%H:%M")
+    return [(i["id"], "bold"), (i["label"], ""), (f"{i['outcome']} {at}", OUTCOME_STYLE.get(i["outcome"], "")), (i["result"] or "", "dim")]
+
+
+def section(name, style, count, lines, empty=""):
+    """A heading with its count (or why there is nothing) over lines, set off by a blank line."""
+    head = [(name, f"bold {style}".strip()), (f" {count}" if count else f"  {empty}", "dim")]
+    return [[], head] + lines
+
+
+def render(b, width, rows=None):
+    """The board as lines of pieces, the sections that want the user first. Each task that
+    wants the user has a line under it for what it says. With rows (the screen's height) the
+    closed tasks are cut to leave it one screen."""
+    needs, working, idle, closed = b["needs_you"], b["working"], b["idle"], b["closed_today"]
+    when = dt.datetime.fromtimestamp(b["at"]).strftime("%H:%M:%S")
+    asked = len(idle) if b["herdr"]["ok"] else "?"  # without herdr nobody can say who is idle
+    counts = f"needs you {len(needs)} · working {len(working)} · idle {asked} · closed {len(closed)}"
+    if b["notes_waiting"]:
+        counts += f" · notes undelivered {b['notes_waiting']}"
+    out = [[("shepherd board", "bold"), (f"  {when}  ", "dim"), (counts, "")]]
+    if not b["herdr"]["ok"]:
+        out.append([(f"herdr is unreachable, so this is the ledger alone, and idle agents are unknown: {b['herdr']['error']}", "red")])
+    lines = []
+    for line, item in zip(table([needs_row(i) for i in needs], width, NEEDS_COLS) if needs else [], needs):
+        said_here = detail(item)
+        lines += [line] + ([[(f"     {said_here}", "" if item["attention"][0]["kind"] == "blocked" else "dim")]] if said_here else [])
+    out += section("NEEDS YOU", "red" if needs else "", len(needs), lines, "nothing")
+    if working:
+        out += section("WORKING", "", len(working), table([working_row(i) for i in working], width, WORKING_COLS))
+    if idle:
+        out += section("IDLE", "", len(idle), table([idle_row(i) for i in idle], width, IDLE_COLS))
+    if closed:
+        lines = table([closed_row(i) for i in closed], width, CLOSED_COLS)
+        room = None if rows is None else rows - len(out) - 3  # under the rest: a blank, a heading, a free last row
+        if room is not None and len(lines) > room:
+            keep = max(room - 1, 0)
+            lines = lines[:keep] + [[(f"+{len(lines) - keep} more: shepherd tasks --closed", "dim")]]
+        out += section("CLOSED TODAY", "", len(closed), lines)
+    return out
+
+
+def draw(live=False):
+    """The board as lines of text for this terminal: each cut to its width, in colour when
+    stdout is a terminal and NO_COLOR is unset. On a terminal the closed tasks are cut to
+    leave one screen. Live, for drawing over itself (--watch), whatever else would run past
+    the last row is cut too, and lines stop a cell short of the right edge: a line that
+    fills it leaves the cursor on the edge, where the erase that follows would take its
+    last character."""
+    size = shutil.get_terminal_size((100, 24))
+    width = size.columns - 1 if live else size.columns
+    screen = sys.stdout.isatty()
+    color = screen and not os.environ.get("NO_COLOR")
+    lines = render(board(time.time()), width, size.lines if screen else None)
+    if live and len(lines) > size.lines:
+        lines = lines[:size.lines - 1] + [[(f"+{len(lines) - size.lines + 1} more lines than this window has", "dim")]]
+    return [paint(line, width, color) for line in lines]
+
+
+def pause(seconds, keys):
+    """Wait seconds; with keys (stdin is a terminal) a key press ends the wait early, and
+    True comes back if it was q or esc."""
+    if not keys:
+        time.sleep(seconds)
+        return False
+    ready, _, _ = select.select([sys.stdin], [], [], seconds)
+    return bool(ready) and os.read(sys.stdin.fileno(), 64) in (b"q", b"Q", b"\x1b")
+
+
+def watch_board(every):
+    """Draw the board over itself every few seconds, until q, esc or ctrl-c."""
+    if not sys.stdout.isatty():
+        die("--watch redraws a terminal: run it in a pane, or leave --watch out for one look")
+    keys = sys.stdin.isatty()
+    saved = termios.tcgetattr(sys.stdin) if keys else None
+    try:
+        if keys:
+            setcbreak(sys.stdin.fileno())
+        while True:
+            sys.stdout.write("\033[H" + "\033[K\n".join(draw(live=True)) + "\033[K\033[J")
+            sys.stdout.flush()
+            if pause(every, keys):
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if keys:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, saved)
+        sys.stdout.write("\n")
+
+
+def seconds_arg(text):
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds") from None
+    if not 1 <= seconds <= 3600:
+        raise argparse.ArgumentTypeError("from 1 to 3600 seconds")
+    return seconds
+
+
 def cmd_board(args):
-    now = time.time()
-    for task in look()["tasks"]:
-        print(task_line(task, now))
+    if args.json:
+        print(json.dumps(board(time.time()), indent=2))
+    elif args.watch:
+        watch_board(args.watch)
+    else:
+        print("\n".join(draw()))
 
 
 # --- what herdr runs ------------------------------------------------------------------
@@ -1223,10 +1759,7 @@ def watch(task, snap, screen, now):
     agent = None
     if snap and task["state"] in OPEN:
         # Its agent: the one of its kind in its terminal, wherever its pane has moved.
-        agent = next(
-            (a for a in snap["agents"] if a.get("terminal_id") == task["terminal"] and a.get("agent") == task["agent"]),
-            None,
-        )
+        agent = agent_of(task, snap["agents"])
         reconcile(task, agent, snap, now)
     state, d = task["state"], describe(task)
     if state == "sent" and agent and agent["agent_status"] not in ("working", "blocked"):
@@ -1401,7 +1934,16 @@ def main():
     sub.add_parser("open", help="start shepherd if it isn't running, then switch to it")
     sub.add_parser("popup", help="start shepherd if needed and attach to it here (prefix+a); ctrl+b q leaves")
     sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
-    sub.add_parser("board", help="one screen: what needs the user, what is under way, who is idle")
+    p = sub.add_parser(
+        "board", help="one screen: what needs the user, what is under way, who is idle, what closed today",
+        description=BOARD_HELP, formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    how = p.add_mutually_exclusive_group()
+    how.add_argument(
+        "--watch", nargs="?", const=5.0, type=seconds_arg, metavar="SECONDS",
+        help="draw it over itself every SECONDS (default 5) until q, esc or ctrl-c",
+    )
+    how.add_argument("--json", action="store_true", help="the same data as JSON, for scripts")
 
     p = sub.add_parser("send", help="hand work to an agent and open a task that follows it, or give a task more work")
     p.add_argument("target", help="agent name or pane id, such as w1:p3; or a task id, such as t5, for more work on it")
