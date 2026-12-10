@@ -35,6 +35,12 @@ come back with short answers, or with the questions only they can decide.
   - Agents know nothing of this conversation. Write prompts that stand alone: the goal,
     where, constraints. shepherd adds the task id, done-when, budget and how to report
     back (`shepherd report`), so leave that out; `--bare` sends your words alone.
+- **Match the model to the work.** Give every spawn a `--model`: `haiku` for mechanical
+  jobs with one obvious outcome, `sonnet` for bounded work with a clear brief, `opus` for
+  design, code across repos and ambiguous debugging. An agent keeps the model it started
+  on, so work that needs another goes to a new agent. Choose a subagent's kind the same
+  way: `sonic` (Haiku) for mechanical jobs, `scout` (Sonnet) for lookups, `general`
+  (Sonnet) for bounded work, `task` (Opus) for the rest.
 - **Don't wait or poll.** After handing off, end your turn. herdr wakes you with
   `[shepherd]` notes when a worker reports blocked, done or failed, ends its turn without
   reporting (it is asked to once first), or goes away; and when a task's prompt may not
