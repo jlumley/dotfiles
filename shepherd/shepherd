@@ -15,7 +15,10 @@ when there is news:
   leaves a note. A worker's blocked, done and failed reports leave notes too; one that
   ends its turn without reporting is asked to, once.
 - herdr runs `shepherd tick` every 30s from a tab bar command entry (herdr/config.toml):
-  reminders that come due and checks whose output changes leave notes too.
+  reminders that come due and checks whose output changes leave notes too. It watches
+  open tasks as well, from one herdr snapshot and the screens of working agents: it
+  repairs what a lost event left wrong, and notes a task whose prompt didn't land, or
+  that stalls, works on without reporting, runs over its budget or waits too long.
 - Notes are files in ~/.local/state/shepherd/inbox. shepherd.ts, an omp extension, hands
   them to shepherd's session as a message queued behind any turn in progress, so a note
   never interrupts shepherd or mixes with what you are typing to it.
@@ -58,6 +61,18 @@ CHECK_TIMEOUT = 20  # seconds a check command may run; the tab bar entry gives a
 MAX_REMIND = 7 * 86400
 MAX_CHECK = 24 * 3600
 
+# The tick's watch over open tasks: how long each may last before a note, which goes out
+# once until what set it off clears. Budgets are per task, and a worker can ask for quiet
+# (report progress --quiet-for), which holds off the stall and looping notes.
+ACK_TIMEOUT = 60  # sent, and its agent hasn't started on the prompt
+STALL_AFTER = 10 * 60  # working, and its screen hasn't changed
+LOOP_AFTER = 20 * 60  # working, its screen changing, and no report
+BLOCKED_AGAIN = 15 * 60  # still blocked: a second note, in case the first went unseen
+REVIEW_AGAIN = 30 * 60  # up for review, and shepherd hasn't closed it
+REPAIR_AFTER = 20  # herdr shows a task's agent other than the ledger has it, this long
+SCREEN_LINES = 40  # of a working agent's screen the stall watch compares
+TICK_HERDR_TIMEOUT = 5  # seconds the watch waits on each herdr call
+
 # A task's states and the moves between them (move()). It stays open until shepherd closes
 # it: sent, until its agent takes up the prompt; working, or blocked on an approval or a
 # question; review, once the agent has ended its turn and shepherd should check the outcome.
@@ -91,15 +106,16 @@ class HerdrError(Exception):
         self.code = code
 
 
-def herdr(*args, timeout=30):
-    """Run a herdr CLI command: its JSON result, or HerdrError with herdr's error code."""
+def herdr(*args, timeout=30, raw=False):
+    """Run a herdr CLI command: its JSON result, or its output as text if raw; HerdrError
+    with herdr's error code if it fails."""
     exe = os.environ.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
     try:
-        p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([exe, *args], capture_output=True, text=True, errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         raise HerdrError("timeout", f"herdr didn't answer in {timeout}s") from None
     if p.returncode == 0:
-        return json.loads(p.stdout)["result"]
+        return p.stdout if raw else json.loads(p.stdout)["result"]
     try:
         error = json.loads(p.stderr)["error"]
     except (ValueError, KeyError, TypeError):
@@ -196,7 +212,7 @@ def blank(now):
         "digest": None, "last_change_at": now,  # its screen as last read, and when that changed
         "stalled": False,
         "alerts": {},  # watchdog alert -> the episode it last fired for
-        "missing_at": None,  # when a tick first found its pane gone
+        "drift": None,  # [what herdr shows, since] while a tick finds it out of line
         "result": None, "closed_at": None,
         "reported": False,  # whether shepherd has taken in how it went
         "gone": None,  # why its pane or agent went away, if it did
@@ -268,6 +284,8 @@ def move(task, state, now, why=None):
     task["closed_at"] = int(now) if state in CLOSED else None
     if state != "blocked":
         task["blocked_by"] = None
+    if state != "working":
+        task["stalled"] = False
     log(task, now, f"{state}: {why}" if why else state)
     return True
 
@@ -301,7 +319,7 @@ def again(task, now):
         log(task, now, "sent: more work")
     task.update(
         sent_at=now, status=None, status_at=now, nudged_at=None, quiet_until=None, stalled=False,
-        alerts={}, missing_at=None, result=None, reported=False, gone=None, last_change_at=now,
+        alerts={}, drift=None, result=None, reported=False, gone=None, last_change_at=now,
     )
 
 
@@ -771,12 +789,14 @@ def cmd_task(args):
 
 
 def cmd_close(args):
-    outcome = "failed" if args.failed else "cancelled" if args.cancelled else "done"
+    chosen = "failed" if args.failed else "cancelled" if args.cancelled else None
     with state() as data:
         task = find(data["tasks"], args.id)
         if not task:
             closed = history().get(args.id)
             die(f"{args.id} is closed already ({closed['state']}); reopen it first" if closed else f"no task {args.id}")
+        # One that closed by itself, its agent gone, keeps that outcome unless told otherwise.
+        outcome = chosen or (task["state"] if task["state"] in CLOSED else "done")
         close(task, outcome, time.time(), "closed by shepherd", args.result)
     print(f"Closed {describe(task)}: {outcome}.")
 
@@ -1061,6 +1081,156 @@ def cmd_hook(args):
                 follow(task, event, now)
 
 
+# --- the watch over open tasks (tick) ---------------------------------------------------
+
+# What moves on a screen by itself: spinners, and numbers with their units (counters,
+# clocks, "12s" turning "1m 05s"), a run of them as one.
+MOVING = re.compile(r"[\u2800-\u28ff\u25d0-\u25d3\u2722-\u273d\u00b7]|(?:\d[\d.,:]*(?:ms|[dhms])?\s?)+")
+
+
+def screen_digest(text):
+    """A digest of an agent's screen that ignores what moves by itself (spinners, clocks,
+    counters): the same digest means no new work on screen."""
+    return hashlib.sha256(MOVING.sub("#", text).encode()).hexdigest()[:16]
+
+
+def survey(tasks, pool):
+    """What the watch needs from herdr, read outside the state lock: a snapshot, None if
+    herdr didn't give one, and a digest of each working task's screen, left out if it
+    couldn't be read. A task's agent is the one in its terminal, wherever its pane moved."""
+    try:
+        snap = herdr("api", "snapshot", timeout=TICK_HERDR_TIMEOUT)["snapshot"]
+    except (HerdrError, ValueError, KeyError):
+        return None, {}
+    agents = {a.get("terminal_id"): a for a in snap["agents"]}
+    panes = {t["id"]: agents[t["terminal"]]["pane_id"] for t in tasks if t["state"] == "working" and t["terminal"] in agents}
+
+    def read(pane):
+        try:
+            screen = herdr(
+                "agent", "read", pane, "--source", "recent-unwrapped", "--lines", str(SCREEN_LINES),
+                raw=True, timeout=TICK_HERDR_TIMEOUT,
+            )
+        except HerdrError:
+            return None
+        return screen_digest(screen)
+
+    digests = dict(zip(panes, pool.map(read, panes.values())))
+    return snap, {tid: d for tid, d in digests.items() if d}
+
+
+def watch(task, snap, screen, now):
+    """A tick's look at a task: bring an open one in line with herdr, then note what has
+    gone on too long. It moves tasks, sets flags and leaves notes; it never prompts, stops
+    or closes anything."""
+    agent = None
+    if snap and task["state"] in OPEN:
+        # Its agent: the one of its kind in its terminal, wherever its pane has moved.
+        agent = next(
+            (a for a in snap["agents"] if a.get("terminal_id") == task["terminal"] and a.get("agent") == task["agent"]),
+            None,
+        )
+        reconcile(task, agent, snap, now)
+    state, d = task["state"], describe(task)
+    if state == "sent" and agent and agent["agent_status"] not in ("working", "blocked"):
+        waited = now - task["state_at"]
+        if waited >= ACK_TIMEOUT and task["nudged_at"] == task["state_at"]:
+            unreported(task, now, ", and hasn't taken up the request to report")
+            return
+        if waited >= ACK_TIMEOUT:
+            alarm(task, "unanswered", task["state_at"], now, f"{d} hasn't taken up its prompt after {span(waited)}; it may not have landed.")
+    if state == "working" and screen:
+        if screen != task["digest"]:
+            task["digest"], task["last_change_at"], task["stalled"] = screen, int(now), False
+        since = max(task["last_change_at"], task["state_at"])  # the screen last changed, or it took up work
+        heard = max(task["last_report_at"] or 0, task["state_at"])
+        if task["quiet_until"] and now < task["quiet_until"]:
+            pass  # it said to expect a quiet screen till then: no stall or looping note
+        elif now - since >= STALL_AFTER:
+            task["stalled"] = True
+            alarm(task, "stalled", since, now, f"{d} looks stalled: working, but its screen hasn't changed in {span(now - since)}.")
+        elif not task["bare"] and now - heard >= LOOP_AFTER:
+            alarm(
+                task, "looping", heard, now,
+                f"{d} has worked {span(now - heard)} without reporting, its screen still changing: it may be going in circles.",
+            )
+    if state in ("sent", "working") and task["budget"] and now - task["sent_at"] >= task["budget"]:
+        alarm(
+            task, "budget", task["sent_at"], now,
+            f"{d} is over its {span(task['budget'])} budget: sent {span(now - task['sent_at'])} ago, still {state}.",
+        )
+    if state == "blocked" and now - task["state_at"] >= BLOCKED_AGAIN:
+        alarm(task, "blocked", task["state_at"], now, f"{d} is still blocked, {span(now - task['state_at'])} on: {asks(task)}")
+    if state == "review" and now - task["state_at"] >= REVIEW_AGAIN:
+        alarm(
+            task, "review", task["state_at"], now,
+            f"{d} has been up for review for {span(now - task['state_at'])}; its outcome is still to check.",
+        )
+    if state in CLOSED and now - task["state_at"] >= REVIEW_AGAIN:  # closed by itself: it went away
+        alarm(
+            task, "review", task["state_at"], now,
+            f"{d} {state} {span(now - task['state_at'])} ago ({task['gone']}) and you haven't closed it yet: "
+            f"`shepherd close {task['id']}` once you've dealt with it.",
+        )
+
+
+def asks(task):
+    """What a blocked task waits on, for a note."""
+    if task["blocked_by"] != "report":
+        return "it is waiting on an approval or a question in its pane."
+    question = next((r["text"] for r in reversed(task["reports"]) if r["type"] == "blocked"), "")
+    return "it asked:\n" + indent(clip(question, NOTE_CHARS))
+
+
+def alarm(task, name, episode, now, text):
+    """Note text, unless this alarm went off for this episode already. The episode is when
+    its clock started, so it goes off again only once what set it off clears and recurs."""
+    if task["alerts"].get(name) != episode:
+        task["alerts"][name] = episode
+        log(task, now, f"alert: {name}")
+        note(text)
+
+
+def reconcile(task, agent, snap, now):
+    """Bring an open task in line with what herdr shows of its agent, for an event a hook
+    missed (a herdr restart, a hook that failed), by the moves a hook makes, and with the
+    notes shepherd would otherwise never get. herdr has to show the same on ticks
+    REPAIR_AFTER apart first, so a tick never beats a hook that is about to run."""
+    if agent:
+        task["pane"] = agent["pane_id"]  # a moved pane keeps its terminal
+        view = agent["agent_status"]
+        off = view not in ("unknown", task["status"]) or (task["state"] == "working" and view in ("idle", "done"))
+    else:
+        view = "agent gone" if any(p.get("terminal_id") == task["terminal"] for p in snap["panes"]) else "pane gone"
+        off = not task["gone"]
+    if not off:
+        task["drift"] = None
+        return
+    if not drifted(task, view, now):
+        return
+    task["drift"], was = None, task["state"]
+    if view == "pane gone":
+        gone(task, now, "its pane is gone")
+    elif view == "agent gone":
+        gone(task, now, "its agent is no longer running")
+    else:
+        observe(task, view, now, can_prompt=False)
+        if task["state"] == "working" and view in ("idle", "done"):
+            turn_ended(task, now, can_prompt=False)
+    if task["state"] != was:
+        log(task, now, f"repaired by a tick: herdr showed {view}, and no hook had said so")
+
+
+def drifted(task, view, now):
+    """Whether herdr has shown view for a task, out of line with the ledger, since a tick at
+    least REPAIR_AFTER ago, with no change to the task in between. Starts the clock if not."""
+    drift = task["drift"]
+    if drift and drift[0] == view and drift[1] > max(task["state_at"], task["status_at"]):
+        return now - drift[1] >= REPAIR_AFTER
+    task["drift"] = [view, int(now)]
+    return False
+
+
 def cmd_tick(args):
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with open(STATE_DIR / "tick.lock", "a") as lock:
@@ -1080,11 +1250,24 @@ def cmd_tick(args):
             for c in data["checks"]:
                 if c["next"] <= now:
                     c["next"] = int(now + c["every"])
+            tasks = [{k: t[k] for k in ("id", "state", "terminal")} for t in data["tasks"]]
+        if not due and not tasks:
+            return
+        # herdr calls and checks run outside the state lock: hooks shouldn't wait on them.
+        with ThreadPoolExecutor(max_workers=len(due) + len(tasks) + 1) as pool:
+            running = [pool.submit(run_check, c["command"], c["cwd"]) for c in due]
+            if tasks:
+                # Open tasks, and closed ones shepherd hasn't taken in yet; the rest are in
+                # the history file. Only open ones need herdr.
+                snap, screens = survey(tasks, pool) if any(t["state"] in OPEN for t in tasks) else (None, {})
+                watched, now = {t["id"] for t in tasks}, time.time()
+                with state() as data:
+                    for task in data["tasks"]:
+                        if task["id"] in watched:
+                            watch(task, snap, screens.get(task["id"]), now)
+            results = [f.result() for f in running]
         if not due:
             return
-        # Run outside the state lock: hooks shouldn't wait on a slow check.
-        with ThreadPoolExecutor(max_workers=len(due)) as pool:
-            results = list(pool.map(lambda c: run_check(c["command"], c["cwd"]), due))
         with state() as data:
             checks = {c["id"]: c for c in data["checks"]}
             for ran, (code, output) in zip(due, results):
@@ -1148,7 +1331,11 @@ def main():
     p.add_argument("id")
     p.add_argument("--json", action="store_true", help="the raw record")
 
-    p = sub.add_parser("close", help="close a task once you have checked its outcome: done, unless --failed or --cancelled")
+    p = sub.add_parser(
+        "close",
+        help="close a task once you have checked its outcome: done, unless --failed or --cancelled "
+        "(one that failed by itself, its agent gone, stays failed)",
+    )
     p.add_argument("id")
     outcome = p.add_mutually_exclusive_group()
     outcome.add_argument("--failed", action="store_true", help="it didn't get done")
@@ -1192,7 +1379,7 @@ def main():
     )
 
     sub.add_parser("hook", help="(herdr runs this on agent events)")
-    sub.add_parser("tick", help="(herdr runs this every 30s)")
+    sub.add_parser("tick", help="(herdr runs this every 30s: reminders, checks, and a watch over open tasks)")
 
     # Older argparse (Python 3.9's, for one) leaves words that follow an option (send w1:p3
     # --as flaky fix the test) unparsed; they are still the prompt, or the report.

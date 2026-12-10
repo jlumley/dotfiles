@@ -46,6 +46,8 @@ class FakeHerdr:
         self.reads = 0
         self.starts = "working"  # what a prompted agent turns to; None: it doesn't start
         self.refuse = None  # an error code for the next prompt
+        self.calls = []  # the arguments of every call
+        self.down = False  # herdr isn't answering
 
     def add(self, pane, status="idle", agent="omp", name=None):
         self.agents[pane] = {
@@ -64,6 +66,9 @@ class FakeHerdr:
         raise sh.HerdrError("agent_not_found", f"no agent {target}")
 
     def __call__(self, *args, timeout=30, raw=False):
+        if self.down:
+            raise sh.HerdrError("timeout", "herdr didn't answer")
+        self.calls.append(args)
         if args[:2] == ("api", "snapshot"):
             agents = [dict(a) for a in self.agents.values() if a["agent"]]
             panes = [dict(a) for a in self.agents.values()]
@@ -545,6 +550,256 @@ class Nudging(Base):
         self.assertIn("ended its turn without reporting, and couldn't be asked to", n)
 
 
+class Watching(Base):
+    """A tick's notes on open tasks: each goes out once, until what set it off clears."""
+
+    def setUp(self):
+        super().setUp()
+        self.frames = 0
+
+    def send(self, *argv):
+        self.ok("send", "alpha", "--as", "x", *argv, "fix it")
+        self.notes()
+
+    def tick(self, after):
+        """A tick, this many seconds on: the notes it left."""
+        self.later(after)
+        self.ok("tick")
+        return self.notes()
+
+    def busy(self, seconds, every=300):
+        """Ticks every few minutes while the agent's screen keeps changing: their notes."""
+        notes = []
+        for _ in range(seconds // every):
+            self.frames += 1
+            self.herdr.screens["w1:p1"] = "editing" + "." * self.frames
+            notes += self.tick(every)
+        return notes
+
+    def test_a_tick_takes_one_snapshot_and_reads_only_working_screens(self):
+        self.tick(30)
+        self.assertEqual(self.herdr.calls, [])  # nothing open: herdr is left alone
+        self.send()
+        self.ok("send", "beta", "--bare", "look")
+        self.status("w1:p2", "idle")  # up for review
+        self.herdr.add("w1:p3")
+        self.herdr.starts = None
+        self.ok("send", "w1:p3", "do it")  # sent, not taken up
+        self.herdr.calls.clear()
+        self.tick(30)
+        self.assertEqual([c[:2] for c in self.herdr.calls].count(("api", "snapshot")), 1)
+        self.assertEqual([c[2] for c in self.herdr.calls if c[:2] == ("agent", "read")], ["w1:p1"])
+
+    def test_a_prompt_that_isnt_taken_up_is_noted_once(self):
+        self.herdr.starts = None
+        self.send()
+        self.assertEqual(self.tick(30), [])
+        [n] = self.tick(31)
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) hasn\'t taken up its prompt after 1m; it may not have landed.', n)
+        self.assertEqual(self.tick(30), [])
+        self.ok("send", "t1", "try again")
+        self.assertEqual(self.tick(30), [])
+        self.assertEqual(len(self.tick(31)), 1)
+
+    def test_a_nudge_that_isnt_taken_up_puts_the_task_up_for_review(self):
+        self.send()
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.tasks()["t1"]["state"], "sent")
+        self.assertEqual(self.tick(30), [])
+        [n] = self.tick(31)
+        self.assertIn("ended its turn without reporting, and hasn't taken up the request to report; it is up for review.", n)
+        self.assertEqual((self.tasks()["t1"]["state"], len(self.herdr.prompts)), ("review", 2))
+
+    def test_a_screen_that_stops_changing_is_stalled_once_until_it_moves(self):
+        self.send()
+        self.herdr.screens["w1:p1"] = "compiling the parser"
+        self.assertEqual(self.tick(30), [])
+        self.assertEqual(self.tick(sh.STALL_AFTER - 30), [])
+        [n] = self.tick(30)
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) looks stalled: working, but its screen hasn\'t changed in 10m.', n)
+        self.assertIn("working for 10m, stalled", self.ok("tasks"))
+        self.assertEqual(self.tick(30), [])
+        self.herdr.screens["w1:p1"] = "compiling the lexer"
+        self.assertEqual(self.tick(30), [])
+        self.assertFalse(self.tasks()["t1"]["stalled"])
+        self.assertEqual(len(self.tick(sh.STALL_AFTER)), 1)
+
+    def test_spinners_and_counters_alone_dont_count_as_change(self):
+        self.send()
+        self.herdr.screens["w1:p1"] = "⠋ running tests (12s)"
+        self.tick(30)
+        self.herdr.screens["w1:p1"] = "⠙ running tests (9m 42s)"
+        self.assertIn("looks stalled", self.tick(sh.STALL_AFTER)[0])
+
+    def test_quiet_for_holds_off_the_stall_note_until_it_lapses(self):
+        self.send()
+        self.herdr.screens["w1:p1"] = "running the suite"
+        self.tick(30)
+        self.ok("report", "t1", "progress", "--quiet-for", "30m", "running the suite")
+        self.assertEqual(self.tick(sh.STALL_AFTER), [])
+        self.assertEqual(self.tick(30 * 60 - sh.STALL_AFTER - 30), [])
+        self.assertFalse(self.tasks()["t1"]["stalled"])
+        [n] = self.tick(60)
+        self.assertIn("looks stalled: working, but its screen hasn't changed in 30m.", n)
+
+    def test_working_on_without_a_report_is_noted_once_until_it_reports(self):
+        self.send("--budget", "3h")
+        self.assertEqual(self.busy(sh.LOOP_AFTER - 300), [])
+        [n] = self.busy(300)
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) has worked 20m without reporting, its screen still changing', n)
+        self.assertEqual(self.busy(600), [])
+        self.ok("report", "t1", "progress", "half the tests pass")
+        self.assertEqual(self.busy(sh.LOOP_AFTER - 300), [])
+        self.assertEqual(len(self.busy(300)), 1)
+
+    def test_running_over_budget_is_noted_once_per_prompt(self):
+        self.send("--budget", "30m")
+        over = lambda notes: [n for n in notes if "budget" in n]
+        self.assertEqual(over(self.busy(25 * 60)), [])
+        [n] = over(self.busy(5 * 60))
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) is over its 30m budget: sent 30m ago, still working.', n)
+        self.assertEqual(over(self.busy(30 * 60)), [])
+        self.ok("send", "t1", "--budget", "10m", "now the docs")
+        self.assertEqual(len(over(self.busy(10 * 60))), 1)
+
+    def test_a_long_block_is_noted_again_once(self):
+        self.send()
+        self.status("w1:p1", "blocked")
+        self.notes()
+        self.assertEqual(self.tick(sh.BLOCKED_AGAIN - 30), [])
+        [n] = self.tick(30)
+        self.assertIn("is still blocked, 15m on: it is waiting on an approval or a question in its pane.", n)
+        self.assertEqual(self.tick(600), [])
+        self.status("w1:p1", "working")
+        self.status("w1:p1", "blocked")
+        self.notes()
+        self.assertEqual(len(self.tick(sh.BLOCKED_AGAIN)), 1)
+
+    def test_a_question_left_unanswered_is_asked_again(self):
+        self.send()
+        self.ok("report", "t1", "blocked", "Which DB? A or B. Default: A.")
+        self.status("w1:p1", "idle")
+        self.notes()
+        [n] = self.tick(sh.BLOCKED_AGAIN)
+        self.assertIn("is still blocked, 15m on: it asked:\n    Which DB? A or B. Default: A.", n)
+
+    def test_an_outcome_left_unchecked_is_noted_again_once(self):
+        self.send()
+        self.ok("report", "t1", "done", "fixed")
+        self.status("w1:p1", "idle")
+        self.notes()
+        self.assertEqual(self.tick(sh.REVIEW_AGAIN - 30), [])
+        [n] = self.tick(30)
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) has been up for review for 30m; its outcome is still to check.', n)
+        self.assertEqual(self.tick(600), [])
+        self.ok("send", "t1", "one more thing")
+        self.ok("report", "t1", "done", "that too")
+        self.status("w1:p1", "idle")
+        self.notes()
+        self.assertEqual(len(self.tick(sh.REVIEW_AGAIN)), 1)
+
+    def test_a_task_that_failed_by_itself_is_noted_again_until_closed(self):
+        self.send()
+        self.event("pane_closed", "w1:p1")
+        self.notes()
+        [n] = self.tick(sh.REVIEW_AGAIN)
+        self.assertIn("failed 30m ago (its pane was closed) and you haven't closed it yet: `shepherd close t1`", n)
+        self.assertEqual(self.tick(600), [])
+        self.assertIn("Closed", self.ok("close", "t1"))
+        self.assertEqual(self.history()[-1]["state"], "failed")
+
+    def test_a_tick_without_herdr_still_notes_what_needs_no_herdr(self):
+        self.send()
+        self.ok("report", "t1", "done", "fixed")
+        self.notes()
+        self.herdr.down = True
+        [n] = self.tick(sh.REVIEW_AGAIN)
+        self.assertIn("up for review for 30m", n)
+
+
+class Reconciling(Base):
+    """A tick brings a task in line with herdr when a hook missed an event: once herdr has
+    shown the same on two ticks, so a hook close behind still has its say."""
+
+    def tick(self):
+        self.later(30)
+        self.ok("tick")
+
+    def test_a_missed_turn_end_puts_a_working_task_up_for_review(self):
+        self.ok("send", "alpha", "--as", "x", "fix it")
+        self.herdr.agents["w1:p1"]["agent_status"] = "idle"  # and no hook ran
+        self.tick()
+        self.assertEqual((self.tasks()["t1"]["state"], self.notes()), ("working", []))
+        self.tick()
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        [n] = self.notes()
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) ended its turn without reporting; it is up for review.', n)
+        self.assertEqual(len(self.herdr.prompts), 1)  # a tick never prompts
+        self.assertIn("repaired by a tick: herdr showed idle", self.ok("task", "t1"))
+        self.tick()
+        self.assertEqual(self.notes(), [])
+
+    def test_a_missed_exit_fails_a_working_task(self):
+        self.ok("send", "alpha", "--as", "x", "fix it")
+        self.herdr.agents["w1:p1"]["agent"] = None  # its agent exited; its shell stays
+        self.tick()
+        self.tick()
+        t = self.tasks()["t1"]
+        self.assertEqual((t["state"], t["gone"]), ("failed", "its agent is no longer running"))
+        [n] = self.notes()
+        self.assertIn("is gone: its agent is no longer running. It is marked failed", n)
+
+    def test_another_kind_of_agent_in_its_pane_fails_the_task(self):
+        self.ok("send", "alpha", "fix it")
+        self.herdr.agents["w1:p1"]["agent"] = "claude"
+        self.tick()
+        self.tick()
+        self.assertEqual(self.tasks()["t1"]["gone"], "its agent is no longer running")
+
+    def test_a_missed_pane_close_fails_a_working_task(self):
+        self.ok("send", "alpha", "fix it")
+        del self.herdr.agents["w1:p1"]
+        self.tick()
+        self.tick()
+        t = self.tasks()["t1"]
+        self.assertEqual((t["state"], t["gone"]), ("failed", "its pane is gone"))
+        self.assertEqual(len(self.notes()), 1)
+
+    def test_a_missed_block_is_noted(self):
+        self.ok("send", "alpha", "fix it")
+        self.herdr.agents["w1:p1"]["agent_status"] = "blocked"
+        self.tick()
+        self.tick()
+        self.assertEqual(self.tasks()["t1"]["state"], "blocked")
+        self.assertIn("is blocked: it is waiting on an approval or a question.", self.notes()[0])
+
+    def test_a_missed_start_moves_a_sent_task_to_working_quietly(self):
+        self.herdr.starts = None
+        self.ok("send", "alpha", "fix it")
+        self.herdr.agents["w1:p1"]["agent_status"] = "working"
+        self.tick()
+        self.tick()
+        self.assertEqual(self.tasks()["t1"]["state"], "working")
+        self.assertEqual(self.notes(), [])
+
+    def test_a_moved_pane_is_followed_by_its_terminal(self):
+        self.ok("send", "alpha", "fix it")
+        self.herdr.move("w1:p1", "w2:p9")
+        self.tick()
+        t = self.tasks()["t1"]
+        self.assertEqual((t["pane"], t["state"]), ("w2:p9", "working"))
+        self.assertEqual(self.notes(), [])
+
+    def test_a_hook_close_behind_the_tick_still_nudges(self):
+        self.ok("send", "alpha", "fix it")
+        self.herdr.agents["w1:p1"]["agent_status"] = "idle"
+        self.tick()
+        self.status("w1:p1", "idle")  # the hook arrives
+        self.tick()
+        self.assertEqual((self.tasks()["t1"]["state"], len(self.herdr.prompts)), ("sent", 2))
+        self.assertEqual(self.notes(), [])
+
+
 class OldState(Base):
     """A state file written before the ledger keeps working."""
 
@@ -588,6 +843,16 @@ class OldState(Base):
         self.assertIn("More work on task t26, budget 45m", sent)
         self.assertIn("ack       first", sent)
         self.assertFalse(self.tasks()["t26"]["bare"])
+
+    def test_a_tick_takes_old_tasks_in_hand(self):
+        self.later(30)
+        self.ok("tick")
+        [n] = self.notes()
+        self.assertIn('t28 "backup" (omp, tab "b", w1:p2) hasn\'t taken up its prompt after 1m', n)
+        self.later(30)
+        self.ok("tick")
+        [n] = self.notes()
+        self.assertIn('t26 "notes" (omp, tab "1", w1:p1) finished its turn; it is up for review.', n)
 
 
 if __name__ == "__main__":
