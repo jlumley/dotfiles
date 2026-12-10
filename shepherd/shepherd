@@ -1040,6 +1040,29 @@ def cmd_report(args):
         print(f"Noted on {args.id}." + (f" Quiet until {clock(task['quiet_until'])}." if quiet else ""))
 
 
+# --- the board ----------------------------------------------------------------------------
+
+
+def look():
+    """The state as last saved, read without the lock and left as it is, so that looking
+    never makes a tick or a hook wait."""
+    try:
+        data = json.loads((STATE_DIR / "state.json").read_text())
+    except FileNotFoundError:
+        data = {}
+    for key in ("tasks", "reminders", "checks"):
+        data.setdefault(key, [])
+    for task in data["tasks"]:
+        upgrade(task)
+    return data
+
+
+def cmd_board(args):
+    now = time.time()
+    for task in look()["tasks"]:
+        print(task_line(task, now))
+
+
 # --- what herdr runs ------------------------------------------------------------------
 
 
@@ -1378,6 +1401,7 @@ def main():
     sub.add_parser("open", help="start shepherd if it isn't running, then switch to it")
     sub.add_parser("popup", help="start shepherd if needed and attach to it here (prefix+a); ctrl+b q leaves")
     sub.add_parser("agents", help="every agent: pane, state, kind, tab, task, folder; who needs the user first")
+    sub.add_parser("board", help="one screen: what needs the user, what is under way, who is idle")
 
     p = sub.add_parser("send", help="hand work to an agent and open a task that follows it, or give a task more work")
     p.add_argument("target", help="agent name or pane id, such as w1:p3; or a task id, such as t5, for more work on it")
@@ -1470,7 +1494,7 @@ def main():
     elif extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     commands = {
-        "open": cmd_open, "popup": cmd_popup, "agents": cmd_agents, "send": cmd_send,
+        "open": cmd_open, "popup": cmd_popup, "agents": cmd_agents, "board": cmd_board, "send": cmd_send,
         "spawn": cmd_spawn, "tasks": cmd_tasks, "task": cmd_task, "close": cmd_close,
         "reopen": cmd_reopen, "remind": cmd_remind, "check": cmd_check, "forget": cmd_forget,
         "note": cmd_note, "report": cmd_report, "hook": cmd_hook, "tick": cmd_tick,
