@@ -1166,6 +1166,21 @@ class Board(Base):
         self.assertGreater(len(t1["label"]), 40)
         self.assertTrue(t1["asks"].startswith("A question that goes on and on A question"))
 
+    def test_a_column_that_may_go_goes_before_a_name_or_label_is_squeezed_below_16_cells(self):
+        row = [
+            ("t1", ""), ("shepherd-board/1", ""), ("a label that runs on and on and on and on", ""), ("working 49m", ""),
+            ("49m of 1h30m", ""), ("sonnet", ""), ("2m ago: a report that is long", ""), ("jlumley/bp-done-pod-label +20 not pushed", ""),
+        ]
+        pieces = lambda width: sh.table([row], width, sh.WORKING_COLS)[0]
+        counts = []
+        for width in range(66, 200):
+            line = pieces(width)
+            self.assertGreaterEqual(min(sh.cells(piece[0]) - sh.GAP for piece in line[1:3]), 16, width)
+            counts.append(len(line))
+        self.assertEqual(counts, sorted(counts))  # a wider window never shows fewer columns
+        self.assertEqual([len(pieces(width)) for width in (100, 132, 200)], [7, 7, 8])
+        self.assertEqual(sh.cells(pieces(132)[2][0]) - sh.GAP, 40)  # left out, the git column leaves the label its room
+
     def test_the_closed_tasks_are_cut_to_leave_one_screen(self):
         b = self.data()
         b["idle"] = []

@@ -1065,6 +1065,7 @@ BOARD_HERDR_TIMEOUT = 2  # seconds the board waits on herdr
 GIT_TIMEOUT = 1  # seconds the board gives git, for all its lookups together
 GAP = 2  # cells between a table's columns
 FIXED = 99  # a column floor that keeps the column whole
+COMFORT = 16  # cells a name or label keeps before a column that may go is squeezed in
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
 # What can want the user, the most pressing first: a task's state, then what the watch notes.
 PRESSING = ("blocked", "review", "gone", "unanswered", "stalled", "silent", "budget")
@@ -1373,16 +1374,20 @@ def squeeze(natural, floors, shown, width):
 def table(rows, width, cols):
     """Rows of (text, style) cells as lines of pieces, in columns GAP cells apart that fit
     width. cols gives each column's (cap, floor, may_go): the widest it grows, the narrowest
-    it is squeezed to, and whether it may be left out. Squeezing starts at the right; then
-    the columns that may go do, from the right."""
+    it is squeezed to, and whether it may be left out. Squeezing starts at the right. The
+    columns that may go do first, from the right, while the others would keep less than
+    COMFORT cells (or all their text, if that is shorter): a name cut to 8 cells says
+    nothing, and a wider window must not show less of it. Only when the others can't keep
+    that are they squeezed down to their floors."""
     natural = [min(max(cells(row[i][0]) for row in rows), cap or 10**6) for i, (cap, _, _) in enumerate(cols)]
     floors = [min(floor, natural[i]) for i, (_, floor, _) in enumerate(cols)]
+    comfort = [floors[i] if may_go else max(floors[i], min(natural[i], COMFORT)) for i, (_, _, may_go) in enumerate(cols)]
     shown = [i for i in range(len(cols)) if natural[i]]
-    widths = squeeze(natural, floors, shown, width)
+    widths = squeeze(natural, comfort, shown, width)
     while widths is None and any(cols[i][2] for i in shown):
         shown.remove([i for i in shown if cols[i][2]][-1])
-        widths = squeeze(natural, floors, shown, width)
-    widths = widths or {i: floors[i] for i in shown}
+        widths = squeeze(natural, comfort, shown, width)
+    widths = widths or squeeze(natural, floors, shown, width) or {i: floors[i] for i in shown}
     lines = []
     for row in rows:
         line = []
