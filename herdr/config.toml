@@ -63,6 +63,18 @@ description = "shepherd"
 width = "80%"
 height = "80%"
 
+# prefix+shift+a: the shepherd board (shepherd board --help), one screen on what the agents are
+# doing and what needs you, redrawn every 5s, in a popup. q or esc puts it away. It only
+# reads, so it costs nothing to leave open. The sidebar's 16 rows are full (Spotify and the
+# to-dos), so the board is a popup rather than a panel.
+[[keys.command]]
+key = "prefix+shift+a"
+type = "popup"
+command = "\"$HOME/.local/bin/shepherd\" board --watch"
+description = "shepherd board"
+width = "80%"
+height = "80%"
+
 [ui]
 sidebar_width = 48                # default 26; fits the top 10 to-dos (herdr-todos and herdr-now-playing read this)
 sidebar_max_width = 48            # default 36 would clamp sidebar_width

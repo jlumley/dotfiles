@@ -4,8 +4,8 @@
 # ~/.local/share/shepherd, gets its role (AGENTS.md, linked) and a MEMORY.md of its own
 # that stays on this machine. shepherd.ts joins omp's extensions, to hand shepherd its
 # notes. herdr links this folder as a plugin (herdr-plugin.toml), so agent state changes
-# reach `shepherd hook`; herdr/config.toml binds prefix+a to shepherd and runs
-# `shepherd tick`.
+# reach `shepherd hook`; herdr/config.toml binds prefix+a to shepherd and prefix+shift+a to
+# its board, and runs `shepherd tick`.
 
 link() {
   local source=$1 target=$2
