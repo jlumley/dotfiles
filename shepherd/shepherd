@@ -60,6 +60,15 @@ TICK = 30  # seconds between ticks: interval_seconds of the tab bar entry
 CHECK_TIMEOUT = 20  # seconds a check command may run; the tab bar entry gives a tick 25
 MAX_REMIND = 7 * 86400
 MAX_CHECK = 24 * 3600
+SHELL_WAIT = 15  # seconds spawn waits for a new tab's shell to come up before starting the agent
+
+# The models `spawn --model` knows by a short name: exact omp selectors, since omp matches a
+# bare name fuzzily, across providers. Each answered `omp -p --model <id>` on this machine.
+HAIKU = "anthropic/claude-haiku-5-5"  # mechanical jobs with one obvious outcome
+SONNET = "anthropic-250k-prefer-using-this-one/claude-sonnet-5-5"  # bounded work, a clear brief
+OPUS = "anthropic-250k-prefer-using-this-one/claude-opus-5-5"  # design, code across repos, debugging
+MODELS = {"haiku": HAIKU, "sonnet": SONNET, "opus": OPUS}
+SELECTOR = re.compile(r"\w[\w.-]*/[^\s:]+(?::\S+)?")  # provider/id, with a :level or other suffixes
 
 # The tick's watch over open tasks: how long each may last before a note, which goes out
 # once until what set it off clears. Budgets are per task, and a worker can ask for quiet
@@ -203,6 +212,7 @@ def blank(now):
         "bare": False,  # sent verbatim, without the header that asks for reports
         "done_when": None, "verify": None, "budget": BUDGET,
         "cwd": None, "worktree": None, "branch": None,
+        "model": None,  # the omp model spawn started its agent on; None when it didn't pick one
         "sent_at": now,  # the latest prompt: the budget and reports count from it
         "status": None, "status_at": now,  # herdr's status for its agent, as last seen, and since
         "blocked_by": None,  # "approval": herdr sees it waiting; "report": it asked a question
@@ -354,7 +364,15 @@ def summary(text, width=60):
 
 
 def describe(task):
-    return f'{task["id"]} "{task["label"]}" ({task["agent"]}, tab "{task["tab"]}", {task["pane"]})'
+    agent = f"{task['agent']} on {model_name(task['model'])}" if task["model"] else task["agent"]
+    return f'{task["id"]} "{task["label"]}" ({agent}, tab "{task["tab"]}", {task["pane"]})'
+
+
+def model_name(selector):
+    """A model in a word: its short name, else its id without the provider; with any :level."""
+    base, colon, level = selector.partition(":")
+    name = next((short for short, exact in MODELS.items() if exact == base), base.split("/", 1)[-1])
+    return name + colon + level
 
 
 def span(seconds):
@@ -465,7 +483,7 @@ def ensure():
         except HerdrError:
             continue  # not at its shell prompt
     pane = herdr("workspace", "create", "--cwd", str(HOME), "--label", NAME, "--no-focus")["root_pane"]["pane_id"]
-    herdr("agent", "start", NAME, "--kind", "omp", "--pane", pane, "--timeout", "60000", timeout=90)
+    start_agent(NAME, "omp", pane)
     return herdr("agent", "get", NAME)["agent"]
 
 
@@ -551,9 +569,10 @@ def frame(task, prompt, more, briefed):
     return f"{head}\n\n{prompt}\n\n{foot}\nEnd every turn with done, blocked or failed."
 
 
-def send(target, prompt, args):
+def send(target, prompt, args, model=None):
     """Prompt an agent and open a task that follows it. With a task id as the target, give
-    that task's agent more work on the same task, reopening it if it was closed."""
+    that task's agent more work on the same task, reopening it if it was closed. spawn
+    passes the model it started the agent on, to keep with the task."""
     budget = parse_duration(args.budget) if args.budget else None
     if args.budget and not budget:
         die("--budget takes a duration such as 30m, 2h or 1h30m")
@@ -604,7 +623,7 @@ def send(target, prompt, args):
         task.update(
             pane=pane, terminal=agent["terminal_id"], agent=agent["agent"], tab=tab, **where,
             bare=args.bare, done_when=args.done_when or task["done_when"], verify=args.verify or task["verify"],
-            budget=budget or task["budget"] or BUDGET,
+            budget=budget or task["budget"] or BUDGET, model=model or task["model"],
         )
         if not args.bare:
             text = frame(task, prompt, more=bool(before), briefed=bool(before) and not before["bare"])
@@ -652,6 +671,8 @@ def send(target, prompt, args):
 
 
 def cmd_send(args):
+    if args.model:
+        die("an agent keeps the model it started on, so send can't change it; spawn a new agent with --model")
     send(args.target, read_prompt(args.prompt), args)
 
 
@@ -669,9 +690,60 @@ def pick_workspace(snap, cwd):
     return others[0]["workspace_id"] if others else None
 
 
+def pick_model(text, kind):
+    """The exact omp selector spawn --model asks for: a short name from MODELS or a
+    provider/id, either with a :level if wanted. It is checked against omp's catalog first,
+    since omp given a model it doesn't know starts on no model at all, rather than fail."""
+    if kind != "omp":
+        die(f"--model goes with omp agents only; {kind} picks its model in its own settings")
+    short, colon, level = text.partition(":")
+    selector = MODELS[short.lower()] + colon + level if short.lower() in MODELS else text
+    if not SELECTOR.fullmatch(selector):
+        die(
+            f"--model takes {', '.join(MODELS)} or an exact provider/id[:level], not {text!r}: "
+            "a bare name can match models from more than one provider"
+        )
+    parts = selector.split(":")  # a literal id can hold a colon too
+    known = omp_models(parts[0])
+    if not any(":".join(parts[:n]) in known for n in range(len(parts), 0, -1)):
+        die(f"omp has no model {selector}; `omp models find <name>` lists the ones it has")
+    return selector
+
+
+def omp_models(pattern):
+    """The selectors (provider/id) in omp's model catalog that contain pattern."""
+    try:
+        p = subprocess.run(
+            [shutil.which("omp") or "omp", "models", "find", pattern, "--json"],
+            capture_output=True, text=True, errors="replace", timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        die(f"couldn't check --model against omp's model catalog: {e}")
+    try:
+        return {m["selector"] for m in json.loads(p.stdout)["models"]}
+    except (ValueError, KeyError, TypeError):
+        why = tail(p.stderr.strip() or p.stdout.strip(), 3, 300) or f"exit status {p.returncode}"
+        die(f"couldn't check --model against omp's model catalog: {why}")
+
+
+def start_agent(name, kind, pane, *agent_args):
+    """Start an agent in a new pane, once its shell is up: herdr refuses a pane that isn't at
+    its prompt (agent_pane_busy), as a new tab's isn't while its shell is still starting."""
+    extra = ("--", *agent_args) if agent_args else ()
+    deadline = time.time() + SHELL_WAIT
+    while True:
+        try:
+            return herdr("agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", "60000", *extra, timeout=90)
+        except HerdrError as e:
+            if e.code != "agent_pane_busy" or time.time() >= deadline:
+                raise
+        time.sleep(1)
+
+
 def cmd_spawn(args):
     if TASK_ID.fullmatch(args.name):
         die(f"{args.name} looks like a task id; give the agent another name")
+    model = pick_model(args.model, args.kind) if args.model else None
     prompt = read_prompt(args.prompt)
     cwd = os.path.realpath(os.path.expanduser(args.cwd)) if args.cwd else None
     at = ["--cwd", cwd] if cwd else []
@@ -687,7 +759,7 @@ def cmd_spawn(args):
             created = herdr("workspace", "create", *at, "--label", args.name, "--no-focus")
     pane = created["root_pane"]["pane_id"]
     try:
-        herdr("agent", "start", args.name, "--kind", args.kind, "--pane", pane, "--timeout", "60000", timeout=90)
+        start_agent(args.name, args.kind, pane, *(["--model", model] if model else []))
     except HerdrError as e:
         if e.code == "agent_not_ready":
             die(
@@ -695,7 +767,7 @@ def cmd_spawn(args):
                 f"the folder. Ask the user to answer it in that pane, then `shepherd send {args.name}`."
             )
         die(f"couldn't start {args.kind} in {pane}: {e}")
-    send(args.name, prompt, args)
+    send(args.name, prompt, args, model)
 
 
 # --- tasks, reminders, checks -----------------------------------------------------------
@@ -757,6 +829,8 @@ def show(task, now):
     if task["worktree"]:
         out.append(f"  checkout: {task['worktree']}" + (f", branch {task['branch']}" if task["branch"] else ""))
     out.append(f"  folder: {task['cwd'] or '?'}")
+    if task["model"]:
+        out.append(f"  model: {task['model']}")
     budget = f", budget {span(task['budget'])}" if task["budget"] else ", no budget"
     out.append(f"  sent: {clock(task['sent_at'])}{budget}" + (", bare (no reports asked for)" if task["bare"] else ""))
     for key in ("done_when", "verify", "gone", "result"):
@@ -1310,6 +1384,7 @@ def main():
     p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
     p.add_argument("--replace", action="store_true", help="cancel the open task the agent already has, rather than refuse")
+    p.add_argument("--model", help=argparse.SUPPRESS)  # refused: an agent keeps the model it started on
     task_options(p)
 
     p = sub.add_parser("spawn", help="start an agent in a new tab, then send it work")
@@ -1317,6 +1392,12 @@ def main():
     p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
     p.add_argument("--cwd", metavar="DIR", help="the project folder (default: herdr's)")
     p.add_argument("--kind", default="omp", help="agent to run: omp (default), claude, codex, ...")
+    p.add_argument(
+        "--model", metavar="MODEL",
+        help="omp only: the model to start it on: haiku for mechanical jobs with one obvious outcome, sonnet for "
+        "bounded work with a clear brief, opus for design, code across repos and ambiguous debugging; or an "
+        "exact provider/id. Add :level for a thinking level, as in sonnet:high (default: omp's default model)",
+    )
     p.add_argument("--worktree", metavar="BRANCH", help="work on BRANCH in a new git worktree of --cwd, in its own workspace")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
     task_options(p)

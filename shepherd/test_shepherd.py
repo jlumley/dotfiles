@@ -35,6 +35,9 @@ class Clock:
         self.ns += 1  # note files sort in the order they were written
         return int(self.now) * 10**9 + self.ns
 
+    def sleep(self, seconds):
+        self.now += seconds
+
 
 class FakeHerdr:
     """The herdr CLI calls shepherd makes, answered from a few agents in memory."""
@@ -48,6 +51,8 @@ class FakeHerdr:
         self.refuse = None  # an error code for the next prompt
         self.calls = []  # the arguments of every call
         self.down = False  # herdr isn't answering
+        self.busy = 0  # times more `agent start` finds a new tab's shell still starting
+        self.created = 0  # tabs, workspaces and worktrees created, each with a shell pane
 
     def add(self, pane, status="idle", agent="omp", name=None):
         self.agents[pane] = {
@@ -72,7 +77,21 @@ class FakeHerdr:
         if args[:2] == ("api", "snapshot"):
             agents = [dict(a) for a in self.agents.values() if a["agent"]]
             panes = [dict(a) for a in self.agents.values()]
-            return {"snapshot": {"agents": agents, "panes": panes, "tabs": [{"tab_id": "w1:t1", "label": "one"}]}}
+            workspaces = [{"workspace_id": "w1", "label": "main", "number": 1}]
+            tabs = [{"tab_id": "w1:t1", "label": "one"}]
+            return {"snapshot": {"agents": agents, "panes": panes, "tabs": tabs, "workspaces": workspaces}}
+        if args[0] in ("tab", "workspace", "worktree") and args[1] == "create":
+            self.created += 1
+            pane = f"w1:p{10 + self.created}"
+            self.add(pane, status="unknown", agent=None)
+            return {"root_pane": {"pane_id": pane}}
+        if args[:2] == ("agent", "start"):
+            if self.busy:
+                self.busy -= 1
+                raise sh.HerdrError("agent_pane_busy", "the pane isn't at an interactive shell prompt")
+            agent = self.agents[args[args.index("--pane") + 1]]
+            agent.update(name=args[2], agent=args[args.index("--kind") + 1], agent_status="idle")
+            return {"agent": dict(agent)}
         if args[:2] == ("agent", "get"):
             return {"agent": dict(self.find(args[2]))}
         if args[:2] == ("pane", "get"):
@@ -320,6 +339,115 @@ class Sending(Base):
         self.assertEqual(self.tasks()["t1"]["state"], "sent")
         self.status("w1:p1", "idle")
         self.assertEqual(self.tasks()["t1"]["state"], "sent")
+
+
+class Spawning(Base):
+    """spawn starts an agent in a new tab, omp on the model it is given, then sends it work."""
+
+    CATALOG = {sh.HAIKU, sh.SONNET, sh.OPUS, "anthropic/claude-haiku-4-5", "openrouter/deepseek/deepseek-r1:free"}
+
+    def setUp(self):
+        super().setUp()
+        self.lookups = []  # the patterns looked up in omp's model catalog
+
+        def omp_models(pattern):
+            self.lookups.append(pattern)
+            return {s for s in self.CATALOG if pattern in s}
+
+        patcher = mock.patch.object(sh, "omp_models", omp_models)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def starts(self):
+        """The arguments of each `herdr agent start`."""
+        return [c for c in self.herdr.calls if c[:2] == ("agent", "start")]
+
+    def test_a_short_name_starts_omp_on_its_model_and_the_task_keeps_it(self):
+        out = self.ok("spawn", "gamma", "--model", "sonnet", "--as", "docs", "tidy", "the", "docs")
+        self.assertIn('t1 "docs" (omp on sonnet, tab "one", w1:p11): working.', out)
+        [start] = self.starts()
+        self.assertEqual(start[-3:], ("--", "--model", sh.SONNET))
+        self.assertEqual(self.tasks()["t1"]["model"], sh.SONNET)
+        self.assertIn('t1 "docs" (omp on sonnet, tab "one", w1:p11): working for', self.ok("tasks"))
+        self.assertIn(f"\n  model: {sh.SONNET}\n", self.ok("task", "t1"))
+
+    def test_a_short_name_or_an_exact_id_takes_a_level(self):
+        self.ok("spawn", "gamma", "--model", "Opus:high", "do it")
+        self.ok("spawn", "delta", "--model", "anthropic/claude-haiku-4-5:low", "do that")
+        self.ok("spawn", "omega", "--model", "openrouter/deepseek/deepseek-r1:free", "and that")
+        self.assertEqual(
+            [s[-1] for s in self.starts()],
+            [f"{sh.OPUS}:high", "anthropic/claude-haiku-4-5:low", "openrouter/deepseek/deepseek-r1:free"],
+        )
+        out = self.ok("tasks")
+        self.assertIn("(omp on opus:high, ", out)
+        self.assertIn("(omp on claude-haiku-4-5:low, ", out)
+
+    def test_without_a_model_spawn_starts_omp_as_before(self):
+        self.ok("spawn", "gamma", "do it")
+        [start] = self.starts()
+        self.assertNotIn("--", start)
+        self.assertEqual(self.lookups, [])
+        self.assertIsNone(self.tasks()["t1"]["model"])
+        self.assertIn('t1 "do it" (omp, tab "one", w1:p11)', self.ok("tasks"))
+        self.assertNotIn("model:", self.ok("task", "t1"))
+
+    def test_a_model_omp_lacks_is_refused_before_anything_starts(self):
+        error = self.fails("spawn", "gamma", "--model", "anthropic/claude-nonesuch-9", "do it")
+        self.assertIn("omp has no model anthropic/claude-nonesuch-9", error)
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_a_bare_name_is_refused(self):
+        error = self.fails("spawn", "gamma", "--model", "gpt", "do it")
+        self.assertIn("--model takes haiku, sonnet, opus or an exact provider/id[:level], not 'gpt'", error)
+        self.assertEqual((self.herdr.calls, self.lookups), ([], []))
+
+    def test_a_model_is_for_omp_only(self):
+        error = self.fails("spawn", "gamma", "--kind", "claude", "--model", "sonnet", "do it")
+        self.assertIn("--model goes with omp agents only", error)
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_send_refuses_a_model_in_a_line(self):
+        self.ok("spawn", "gamma", "--model", "haiku", "do it")
+        error = self.fails("send", "t1", "--model", "opus", "now the hard part")
+        self.assertIn("an agent keeps the model it started on, so send can't change it", error)
+        self.assertNotIn("\n", error)
+        self.assertEqual(len(self.herdr.prompts), 1)
+
+    def test_more_work_on_the_task_keeps_its_model(self):
+        self.ok("spawn", "gamma", "--model", "haiku", "do it")
+        self.ok("send", "t1", "and this")
+        self.assertEqual(self.tasks()["t1"]["model"], sh.HAIKU)
+
+    def test_spawn_waits_for_the_new_tab_to_reach_its_shell_prompt(self):
+        self.herdr.busy = 3
+        self.ok("spawn", "gamma", "do it")
+        self.assertEqual(len(self.starts()), 4)
+        self.assertEqual(self.tasks()["t1"]["state"], "working")
+
+    def test_spawn_gives_up_on_a_shell_that_never_comes_up(self):
+        self.herdr.busy = 1000
+        error = self.fails("spawn", "gamma", "do it")
+        self.assertIn("couldn't start omp in w1:p11", error)
+        self.assertIn("agent_pane_busy", error)
+        self.assertEqual(self.clock.now - START, sh.SHELL_WAIT)
+        self.assertEqual(self.herdr.prompts, [])
+
+    def test_records_from_before_models_still_load(self):
+        self.ok("send", "alpha", "--as", "x", "do it")
+        self.ok("send", "beta", "--as", "y", "do that")
+        self.ok("close", "t2")
+        state = json.loads((self.dir / "state.json").read_text())
+        for t in state["tasks"]:
+            del t["model"]
+        (self.dir / "state.json").write_text(json.dumps(state))
+        old = [{k: v for k, v in t.items() if k != "model"} for t in self.history()]
+        (self.dir / "history.jsonl").write_text("".join(json.dumps(t) + "\n" for t in old))
+        out = self.ok("tasks", "--all")
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1): working', out)
+        self.assertIn('t2 "y" (omp, tab "one", w1:p2): done', out)
+        self.assertNotIn("model:", self.ok("task", "t2"))
+        self.assertIsNone(self.tasks()["t1"]["model"])
 
 
 class Closing(Base):
