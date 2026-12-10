@@ -1,2 +1,4 @@
 # omp leaves an empty lock file next to config.yml after writing settings through the link.
 omp/config.yml.lock
+# Python leaves bytecode next to shepherd's tests when they run.
+__pycache__/

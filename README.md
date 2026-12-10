@@ -93,10 +93,13 @@ tells you how it went, or asks you when it needs a decision.
   starts it if it isn't running.
 - **What it does.** It knows who is doing what (`shepherd agents`), hands work to an
   agent already on that project or starts one in a new tab, in its own git worktree if
-  another agent is in the checkout (`shepherd send`, `shepherd spawn`), and comes back
-  when that agent finishes its turn, gets blocked on an approval or a question, or goes
-  away. It also takes reminders (`shepherd remind 30m …`) and watches commands, like a CI
-  status, until their output changes or they succeed (`shepherd check`).
+  another agent is in the checkout (`shepherd send`, `shepherd spawn`). Each hand-off is
+  a task on its ledger (`shepherd tasks`): the prompt goes out with the task's id, what
+  done means and a time budget, and the agent reports back with `shepherd report`.
+  shepherd comes back when the agent reports, finishes its turn, gets blocked on an
+  approval or a question, or goes away, checks the outcome, and closes the task. It also
+  takes reminders (`shepherd remind 30m …`) and watches commands, like a CI status,
+  until their output changes or they succeed (`shepherd check`).
 - **What it asks first.** Deploying, pushing or merging; deleting things; anything near
   production or secrets; answering an agent's question you haven't told it how to answer;
   starting agents for work you didn't ask for. It never stops or closes an agent by itself.
@@ -106,12 +109,15 @@ tells you how it went, or asks you when it needs a decision.
   each machine.
 - **How it hears news.** herdr runs `shepherd hook` when an agent's state changes (the
   `shepherd/herdr-plugin.toml` plugin), and `shepherd tick` every 30s from a tab bar
-  command entry, for reminders and checks. Both leave notes in
+  command entry, for reminders, checks and a watch over open tasks: a prompt that didn't
+  land, an agent that stalls, works on without reporting or runs over its budget, and
+  whatever a missed event left wrong. Both leave notes in
   `~/.local/state/shepherd/inbox`, and `shepherd.ts`, an omp extension that only acts in
   shepherd's own session, hands them to shepherd as a message queued behind its current
   turn, so a note never interrupts it or lands in what you're typing. shepherd's model
-  only runs when there is news, so it costs nothing while nothing happens. Its tasks,
-  reminders and checks are in `~/.local/state/shepherd/state.json`.
+  only runs when there is news, so it costs nothing while nothing happens. Its open
+  tasks, reminders and checks are in `~/.local/state/shepherd/state.json`, closed tasks
+  in `history.jsonl` beside it; `python3 -m unittest discover -s shepherd` tests it.
 
 ## brain backup
 
