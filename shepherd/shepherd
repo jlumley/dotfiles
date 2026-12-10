@@ -54,6 +54,7 @@ import signal
 import subprocess
 import sys
 import termios
+import textwrap
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -1124,6 +1125,7 @@ GAP = 2  # cells between a table's columns
 FIXED = 99  # a column floor that keeps the column whole
 COMFORT = 16  # cells a name or label keeps before a column that may go is squeezed in
 SGR = {"bold": "1", "dim": "2", "red": "31", "green": "32", "yellow": "33"}
+STACK_BELOW = 72  # in a window narrower than this a task is a few short lines, not a row of columns
 # What can want the user, the most pressing first: a task's state, then what the watch notes.
 PRESSING = ("blocked", "review", "gone", "unanswered", "stalled", "silent", "budget")
 OUTCOME_STYLE = {"done": "green", "failed": "red", "cancelled": "dim"}
@@ -1143,9 +1145,16 @@ model, so it costs nothing to leave open.
 
 A task in a git checkout ends in its branch, +commits beyond the default branch, ~files not
 committed, and whether the branch is pushed, as far as local refs say (nothing is fetched).
-Long lines are cut to the terminal's width. If herdr can't be reached the board says so and
-shows the ledger. Colour only on a terminal, and not with NO_COLOR set. While watching, q or
-esc leaves and any other key draws again at once.
+Long lines are cut to the terminal's width; in a window narrower than 72 columns each task
+is a few short lines instead of one row of columns. If herdr can't be reached the board says
+so and shows the ledger. Colour only on a terminal, and not with NO_COLOR set. While
+watching, q or esc leaves and any other key draws again at once.
+
+The board has a pane of its own on the right of shepherd's chat, in shepherd's workspace:
+about a third of it, 44 to 64 columns, running --watch. `shepherd open` and `shepherd popup`
+make sure it is there, once; --dock adds it to a session that is running now, without
+restarting anything, and --undock closes it. It is split off without focus, never types into
+shepherd's pane, and closing it leaves shepherd as it was.
 """
 
 
@@ -1561,35 +1570,100 @@ def section(name, style, count, lines, empty=""):
     return [[], head] + lines
 
 
+# On a narrow board a task is a few short lines instead of a row of columns: its id and label,
+# who has it and how it stands, then what it says and where its checkout is. Each line has
+# what matters most first, since paint() cuts a line from the right.
+
+
+def git_line(i):
+    """Where a task's checkout stands, as a line under it; no line if it has none."""
+    return [[(f"  {git_text(i['git'])}", "dim")]] if i["git"] else []
+
+
+def stack_needs(i):
+    kind = i["attention"][0]["kind"]
+    lines = [
+        [(i["id"] or "-", "bold"), (f" {i['label']}", "")],
+        [(f"  {fit(who(i['name'], i['tab'], i['kind']), 24)} · ", ""), (why(i), "red" if kind in ("blocked", "gone") else "yellow")],
+    ]
+    says = detail(i)
+    return lines + ([[(f"  {says}", "" if kind == "blocked" else "dim")]] if says else []) + git_line(i)
+
+
+def stack_working(i):
+    used = f"{span(i['used'])} of {span(i['budget'])}" if i["budget"] else span(i["used"])
+    # Working since it was sent, as it mostly is: say it once.
+    timing = f"{i['state']} {used}" if span(i["in_state"]) == span(i["used"]) else f"{i['state']} {span(i['in_state'])} · {used}"
+    lines = [
+        [(i["id"], "bold"), (f" {i['label']}", "")],
+        [(f"  {fit(who(i['name'], i['tab'], i['kind']), 24)} · {timing}", "")] + ([(f" · {model_name(i['model'])}", "dim")] if i["model"] else []),
+    ]
+    says = said(i)
+    return lines + ([[(f"  {says}", "dim")]] if says else []) + git_line(i)
+
+
+def stack_idle(i):
+    status = (f"  {i['status']} · {i['kind']}", "red" if i["status"] == "blocked" else "dim")
+    return [[(who(i["name"], i["tab"], i["kind"]), ""), status]] + ([[(f"  {i['title']}", "dim")]] if i["title"] else [])
+
+
+def stack_closed(i):
+    at = dt.datetime.fromtimestamp(i["closed_at"]).strftime("%H:%M")
+    return [
+        [(i["id"], "bold"), (f" {i['label']}", "")],
+        [(f"  {i['outcome']} {at}", OUTCOME_STYLE.get(i["outcome"], "")), (f" {i['result']}" if i["result"] else "", "dim")],
+    ]
+
+
+def leave_room(items, room):
+    """The lines of items (each a list of lines), cut to room rows if they run over: whole
+    items, then a line to say how many more there are."""
+    if room is None or sum(map(len, items)) <= room:
+        return [line for item in items for line in item]
+    kept, used = [], 0
+    for item in items:
+        if used + len(item) > room - 1:  # the last row says how many are left out
+            break
+        kept.append(item)
+        used += len(item)
+    more = [(f"+{len(items) - len(kept)} more: shepherd tasks --closed", "dim")]
+    return [line for item in kept for line in item] + [more]
+
+
 def render(b, width, rows=None):
     """The board as lines of pieces, the sections that want the user first. Each task that
     wants the user has a line under it for what it says. With rows (the screen's height) the
-    closed tasks are cut to leave it one screen."""
+    closed tasks are cut to leave it one screen. Under STACK_BELOW columns a task is a few
+    short lines of its own, not a row of columns."""
     needs, working, idle, closed = b["needs_you"], b["working"], b["idle"], b["closed_today"]
+    narrow = width < STACK_BELOW
     when = dt.datetime.fromtimestamp(b["at"]).strftime("%H:%M:%S")
     asked = len(idle) if b["herdr"]["ok"] else "?"  # without herdr nobody can say who is idle
     counts = f"needs you {len(needs)} · working {len(working)} · idle {asked} · closed {len(closed)}"
     if b["notes_waiting"]:
         counts += f" · notes undelivered {b['notes_waiting']}"
-    out = [[("shepherd board", "bold"), (f"  {when}  ", "dim"), (counts, "")]]
+    out = [[("shepherd board", "bold"), (f"  {when}", "dim")], [(counts, "")]] if narrow else [[("shepherd board", "bold"), (f"  {when}  ", "dim"), (counts, "")]]
     if not b["herdr"]["ok"]:
-        out.append([(f"herdr is unreachable, so this is the ledger alone, and idle agents are unknown: {b['herdr']['error']}", "red")])
-    lines = []
-    for line, item in zip(table([needs_row(i) for i in needs], width, NEEDS_COLS) if needs else [], needs):
-        said_here = detail(item)
-        lines += [line] + ([[(f"     {said_here}", "" if item["attention"][0]["kind"] == "blocked" else "dim")]] if said_here else [])
+        problem = f"herdr is unreachable, so this is the ledger alone, and idle agents are unknown: {b['herdr']['error']}"
+        out += [[(line, "red")] for line in (textwrap.wrap(problem, max(width, 10)) if narrow else [problem])]
+    if narrow:
+        lines = [line for i in needs for line in stack_needs(i)]
+    else:
+        lines = []
+        for line, item in zip(table([needs_row(i) for i in needs], width, NEEDS_COLS) if needs else [], needs):
+            said_here = detail(item)
+            lines += [line] + ([[(f"     {said_here}", "" if item["attention"][0]["kind"] == "blocked" else "dim")]] if said_here else [])
     out += section("NEEDS YOU", "red" if needs else "", len(needs), lines, "nothing")
     if working:
-        out += section("WORKING", "", len(working), table([working_row(i) for i in working], width, WORKING_COLS))
+        lines = [line for i in working for line in stack_working(i)] if narrow else table([working_row(i) for i in working], width, WORKING_COLS)
+        out += section("WORKING", "", len(working), lines)
     if idle:
-        out += section("IDLE", "", len(idle), table([idle_row(i) for i in idle], width, IDLE_COLS))
+        lines = [line for i in idle for line in stack_idle(i)] if narrow else table([idle_row(i) for i in idle], width, IDLE_COLS)
+        out += section("IDLE", "", len(idle), lines)
     if closed:
-        lines = table([closed_row(i) for i in closed], width, CLOSED_COLS)
+        items = [stack_closed(i) for i in closed] if narrow else [[line] for line in table([closed_row(i) for i in closed], width, CLOSED_COLS)]
         room = None if rows is None else rows - len(out) - 3  # under the rest: a blank, a heading, a free last row
-        if room is not None and len(lines) > room:
-            keep = max(room - 1, 0)
-            lines = lines[:keep] + [[(f"+{len(lines) - keep} more: shepherd tasks --closed", "dim")]]
-        out += section("CLOSED TODAY", "", len(closed), lines)
+        out += section("CLOSED TODAY", "", len(closed), leave_room(items, room))
     return out
 
 

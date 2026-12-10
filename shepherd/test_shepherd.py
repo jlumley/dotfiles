@@ -1347,6 +1347,68 @@ class Board(Base):
         self.assertEqual(len(shown), 6)
         self.assertIn("more lines than this window has", shown[-1])
 
+    def test_a_narrow_board_gives_each_task_its_own_few_short_lines(self):
+        self.ok("send", "alpha", "--as", "parser work", "--budget", "2h", "fix it")
+        self.ok("report", "t1", "progress", stdin="Lexer done.\nParser next.\n")
+        self.ok("send", "beta", "--as", "pick a database", "decide it")
+        self.ok("report", "t2", "blocked", stdin="Which DB? A or B.\nDefault: A.\n")
+        self.ok("send", "gamma", "--as", "old idea", "x")
+        self.ok("close", "t3", "--result", "dropped it\nsecond line")
+        self.notes()  # taken in: the header says nothing of them
+        self.later(12 * 60)
+        with mock.patch.dict(os.environ, {"COLUMNS": "54"}):
+            text = self.text()
+        self.assertEqual(text.splitlines(), [
+            "shepherd board  08:12:00",
+            "needs you 1 · working 1 · idle 2 · closed 1",
+            "",
+            "NEEDS YOU 1",
+            "t2 pick a database",
+            "  beta/one · blocked 12m",
+            "  asks: Which DB? A or B.",
+            "",
+            "WORKING 1",
+            "t1 parser work",
+            "  alpha/one · working 12m of 2h",
+            "  12m ago: Lexer done.",
+            "",
+            "IDLE 2",
+            "gamma/one  working · omp",  # its task is closed, but the agent is busy with something
+            "delta/one  idle · omp",
+            "",
+            "CLOSED TODAY 1",
+            "t3 old idea",
+            "  done 08:00 dropped it",
+        ])
+
+    def test_a_narrow_board_shows_the_model_and_the_checkout_under_the_task(self):
+        self.ok("send", "alpha", "--as", "parser", "--budget", "2h", "fix it")
+        state = json.loads((self.dir / "state.json").read_text())
+        state["tasks"][0]["model"] = sh.SONNET
+        (self.dir / "state.json").write_text(json.dumps(state))
+        self.checkouts["/work"] = {"branch": "shepherd-board", "default": "origin/main", "ahead": 3, "uncommitted": 2, "remote": "origin", "on_remote": False, "unpushed": None}
+        self.later(60)
+        with mock.patch.dict(os.environ, {"COLUMNS": "54"}):
+            lines = self.text().splitlines()
+        at = lines.index("t1 parser")
+        self.assertEqual(lines[at:at + 4], ["t1 parser", "  alpha/one · working 1m of 2h · sonnet", "  no report yet", "  shepherd-board +3 ~2 not pushed"])
+
+    def test_a_narrow_board_wraps_the_herdr_is_unreachable_line_instead_of_cutting_it(self):
+        self.herdr.down = True
+        with mock.patch.dict(os.environ, {"COLUMNS": "40"}):
+            text = self.text()
+        self.assertEqual([line for line in text.splitlines() if sh.cells(line) > 40], [])
+        self.assertIn("herdr is unreachable, so this is the ledger alone, and idle agents are unknown: herdr didn't answer", " ".join(text.split()))
+
+    def test_a_narrow_board_cuts_the_closed_tasks_whole_and_counts_the_rest(self):
+        b = self.data()
+        b["idle"] = []
+        b["closed_today"] = [{"id": f"t{n}", "label": "x", "outcome": "done", "closed_at": START, "result": "ok"} for n in range(5)]
+        shown = [sh.paint(line, 54, False) for line in sh.render(b, 54, rows=12)]
+        self.assertEqual(len(shown), 12 - 1)  # a free last row
+        self.assertEqual(shown[-5:], ["t0 x", "  done 08:00 ok", "t1 x", "  done 08:00 ok", "+3 more: shepherd tasks --closed"])
+        self.assertEqual(len(sh.render(b, 54)), 4 + 2 + 5 * 2)  # off a terminal nothing is cut
+
 
 @unittest.skipUnless(shutil.which("git"), "git is needed")
 class Checkouts(unittest.TestCase):
