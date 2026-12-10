@@ -8,9 +8,12 @@ you how it went. This script is shepherd's toolkit, and the plumbing that wakes 
 when there is news:
 
 - `shepherd send` and `shepherd spawn` hand work to an agent and open a task for it.
+  The prompt goes out between a short header and footer that tell the worker its task
+  id, budget and what done means, and how to report back with `shepherd report`.
 - herdr runs `shepherd hook` when an agent's state changes (herdr-plugin.toml). When a
   task's agent ends its turn, gets blocked or goes away, the hook moves the task along and
-  leaves a note.
+  leaves a note. A worker's blocked, done and failed reports leave notes too; one that
+  ends its turn without reporting is asked to, once.
 - herdr runs `shepherd tick` every 30s from a tab bar command entry (herdr/config.toml):
   reminders that come due and checks whose output changes leave notes too.
 - Notes are files in ~/.local/state/shepherd/inbox. shepherd.ts, an omp extension, hands
@@ -64,13 +67,21 @@ MOVES = {
     "sent": ("working", "blocked", "review") + CLOSED,
     "working": ("sent", "blocked", "review") + CLOSED,
     "blocked": ("sent", "working", "review") + CLOSED,
-    "review": ("sent", "blocked") + CLOSED,
+    "review": ("sent", "working", "blocked") + CLOSED,  # working: it reported progress again
     **{closed: ("sent", "review") + CLOSED for closed in CLOSED},  # reopened, or closed otherwise
 }
 BUDGET = 45 * 60  # seconds a task may take, unless sent with another budget
 KEEP_LOG = 20  # state changes a task keeps in its log
 SHOW_CLOSED = 20  # closed tasks `shepherd tasks --closed` lists
 TASK_ID = re.compile(r"t\d+")
+REPORTS = ("ack", "progress", "blocked", "done", "failed")  # what a worker can report
+KEEP_REPORTS = 10  # reports a task keeps, the latest
+REPORT_CHARS = 4000  # of a report's text, kept with the task
+NOTE_CHARS = 1500  # of a report's text, in a note
+NUDGE = (
+    "[shepherd] You ended your turn without reporting on task {id}. Report now: "
+    'shepherd report {id} done|blocked|failed "<summary and evidence, or your question>"'
+)
 _notes = itertools.count()
 
 
@@ -83,7 +94,10 @@ class HerdrError(Exception):
 def herdr(*args, timeout=30):
     """Run a herdr CLI command: its JSON result, or HerdrError with herdr's error code."""
     exe = os.environ.get("HERDR_BIN_PATH") or shutil.which("herdr") or "herdr"
-    p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+    try:
+        p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise HerdrError("timeout", f"herdr didn't answer in {timeout}s") from None
     if p.returncode == 0:
         return json.loads(p.stdout)["result"]
     try:
@@ -282,8 +296,9 @@ def close(task, outcome, now, why, result=None):
 
 def again(task, now):
     """Ready a task for another prompt: sent again, the last round's outcome and alerts gone."""
-    move(task, "sent", now)
-    log(task, now, "sent more work")
+    if not move(task, "sent", now, "more work"):  # sent already: asked to report
+        task["state_at"] = int(now)
+        log(task, now, "sent: more work")
     task.update(
         sent_at=now, status=None, status_at=now, nudged_at=None, quiet_until=None, stalled=False,
         alerts={}, missing_at=None, result=None, reported=False, gone=None, last_change_at=now,
@@ -386,9 +401,23 @@ def read_prompt(words):
     return text.strip()
 
 
+def read_text(words):
+    """A report's text: from arguments, else stdin unless that is a terminal; may be empty."""
+    if words:
+        return " ".join(words).strip()
+    if sys.stdin is None or sys.stdin.isatty():
+        return ""
+    return sys.stdin.read().strip()
+
+
 def tail(output, lines=15, chars=1500):
     text = "\n".join(output.splitlines()[-lines:])
     return text if len(text) <= chars else "…" + text[-chars:]
+
+
+def clip(text, chars):
+    """The start of text, cut to chars."""
+    return text if len(text) <= chars else text[: chars - 1].rstrip() + "…"
 
 
 def indent(text):
@@ -482,9 +511,34 @@ def locate(task):
     return next((a for a in agents if a.get("terminal_id") == task["terminal"]), None)
 
 
+def frame(task, prompt, more, briefed):
+    """The prompt as a worker gets it: a header with the task's id, budget and what done
+    means, and a footer on how to report back, short for a worker briefed on that by an
+    earlier prompt on the same task. Kept tight, since it costs the worker's context."""
+    tid = task["id"]
+    head = f"[shepherd] {'More work on task' if more else 'Task'} {tid}, budget {span(task['budget'])}."
+    if task["done_when"]:
+        head += f"\nDone when: {task['done_when']}"
+    if briefed:
+        foot = f'[shepherd] Report as before: shepherd report {tid} {"|".join(REPORTS)} "<text>"'
+    else:
+        foot = (
+            f'[shepherd] Report with `shepherd report {tid} <type> "<text>"` (or the text on stdin):\n'
+            "  ack       first: your plan, in a line\n"
+            "  progress  what changed; add --quiet-for 20m before a long silent step (build, tests)\n"
+            "  blocked   your question, the options, and what you'll do by default\n"
+            "  done      summary, artifacts (paths, commits), and evidence it is done\n"
+            "  failed    what you tried, and why you stopped"
+        )
+    return f"{head}\n\n{prompt}\n\n{foot}\nEnd every turn with done, blocked or failed."
+
+
 def send(target, prompt, args):
     """Prompt an agent and open a task that follows it. With a task id as the target, give
     that task's agent more work on the same task, reopening it if it was closed."""
+    budget = parse_duration(args.budget) if args.budget else None
+    if args.budget and not budget:
+        die("--budget takes a duration such as 30m, 2h or 1h30m")
     known = None
     if TASK_ID.fullmatch(target):
         with state() as data:
@@ -516,10 +570,11 @@ def send(target, prompt, args):
             data["tasks"].append(task)
         other = holder(data["tasks"], agent["terminal_id"], but=task and task["id"])
         if other and not args.replace:
+            close_it = f", close it (`shepherd close {other['id']}`)" if other["state"] == "review" else ""
             die(
                 f'{pane} already has task {other["id"]} "{other["label"]}" ({other["state"]} for '
-                f'{span(now - other["state_at"])}). Give it more work with `shepherd send {other["id"]} ...`, '
-                f"or add --replace to cancel {other['id']} and start a new task."
+                f'{span(now - other["state_at"])}). Give it more work with `shepherd send {other["id"]} ...`'
+                f"{close_it}, or add --replace to cancel {other['id']} and start a new task."
             )
         before = copy.deepcopy(task)
         if task:
@@ -528,8 +583,15 @@ def send(target, prompt, args):
         else:
             task = {"id": new_id(data, "t"), "label": args.label or summary(prompt), "pane": pane, **blank(now)}
             data["tasks"].append(task)
-        task.update(pane=pane, terminal=agent["terminal_id"], agent=agent["agent"], tab=tab, **where)
-        text = prompt
+        task.update(
+            pane=pane, terminal=agent["terminal_id"], agent=agent["agent"], tab=tab, **where,
+            bare=args.bare, done_when=args.done_when or task["done_when"], verify=args.verify or task["verify"],
+            budget=budget or task["budget"] or BUDGET,
+        )
+        if not args.bare:
+            text = frame(task, prompt, more=bool(before), briefed=bool(before) and not before["bare"])
+        else:
+            text = prompt
         if before:
             task["followups"].append([now, text])
         else:
@@ -567,7 +629,8 @@ def send(target, prompt, args):
         print(f"{head}: sent; it is already blocked on an approval or a question.")
     else:
         busy = " It was already busy, so this joins its current turn." if agent["agent_status"] == "working" else ""
-        print(f"{head}: working.{busy} You'll get a [shepherd] note when it finishes its turn or needs you.")
+        news = "finishes its turn" if args.bare else "reports back"
+        print(f"{head}: working.{busy} You'll get a [shepherd] note when it {news} or needs you.")
 
 
 def cmd_send(args):
@@ -625,11 +688,20 @@ def task_line(task, now):
     state = task["state"]
     if state in OPEN:
         line = f"{state} for {span(now - task['state_at'])}"
+        if state == "sent" and task["nudged_at"] == task["state_at"]:
+            line += " (asked to report)"
         if task["stalled"]:
             line += ", stalled"
+        if task["quiet_until"] and task["quiet_until"] > now:
+            line += f", quiet until {clock(task['quiet_until'])}"
         if state != "review":
             budget = f" of a {span(task['budget'])} budget" if task["budget"] else ""
             line += f"; sent {span(now - task['sent_at'])} ago{budget}"
+            last = task["last_report_at"]
+            if last and last >= task["sent_at"]:
+                line += f"; last report {span(now - last)} ago"
+            elif not task["bare"]:
+                line += "; no report yet"
     else:
         line = f"{state} at {clock(task['closed_at'])}" + ("" if task["reported"] else ", not closed by you yet")
     if task["result"]:
@@ -811,10 +883,73 @@ def cmd_note(args):
     note(f"from {pane}: {text}" if pane else text)
 
 
+def report(task, kind, text, quiet, now):
+    """A worker's report on its task: kept with it and moving it along, with a note for
+    shepherd when it has something to act on. One on a closed task is kept, and changes
+    nothing else."""
+    entry = {"at": int(now), "type": kind, "text": text[:REPORT_CHARS]}
+    if quiet:
+        entry["quiet_for"] = quiet
+    task["reports"] = (task["reports"] + [entry])[-KEEP_REPORTS:]
+    task["last_report_at"] = int(now)
+    if task["state"] in CLOSED:
+        log(task, now, f"reported {kind} after it closed")
+        return
+    if kind in ("ack", "progress"):
+        move(task, "working", now, f"it reported {kind}")
+        task["quiet_until"] = int(now + quiet) if quiet else None
+        return
+    said = indent(clip(text, NOTE_CHARS))
+    if len(text) > NOTE_CHARS:
+        said += f"\n    (cut short: `shepherd task {task['id']}` has all of it)"
+    if kind == "blocked":
+        move(task, "blocked", now, "it asked a question")
+        task["blocked_by"] = "report"
+        note(f"{describe(task)} is blocked and asks:\n{said}")
+        return
+    task["result"] = summary(text, 200) if kind == "done" else f"failed: {summary(text, 200)}"
+    move(task, "review", now, f"it reported {kind}")
+    done_when = f"\nDone when: {task['done_when']}" if kind == "done" and task["done_when"] else ""
+    note(f"{describe(task)} reports {kind}; it is up for review.{done_when}\n{said}")
+
+
+def cmd_report(args):
+    usage = f'usage: shepherd report <task-id> {"|".join(REPORTS)} "<text>", the id from the [shepherd] line atop your prompt'
+    if args.type not in REPORTS:
+        die(f"no report type {args.type!r}; {usage}")
+    if not TASK_ID.fullmatch(args.id):
+        die(f"no task {args.id!r}; {usage}")
+    quiet = parse_duration(args.quiet_for) if args.quiet_for else None
+    if args.quiet_for and (not quiet or args.type not in ("ack", "progress")):
+        die(f'--quiet-for takes a duration and goes with progress: shepherd report {args.id} progress --quiet-for 20m "<what runs>"')
+    text = read_text(args.text)
+    if not text and args.type in ("blocked", "done", "failed"):
+        die(f'say what happened: shepherd report {args.id} {args.type} "<text>", or the text on stdin')
+    with state() as data:
+        task = find(data["tasks"], args.id)
+        archived = task is None
+        if archived:
+            task = history().get(args.id)
+            if not task:
+                die(f"no task {args.id}; {usage}")
+        report(task, args.type, text, quiet, time.time())
+        if archived:
+            with open(HISTORY, "a") as f:
+                f.write(json.dumps(task) + "\n")
+    if task["state"] in CLOSED:
+        print(f"{args.id} is closed ({task['state']}): your report is on record, but nobody is waiting on it.")
+    elif args.type == "blocked":
+        print(f"Shepherd has your question on {args.id}; end your turn and wait for the answer.")
+    elif args.type in ("done", "failed"):
+        print(f"Reported {args.type} on {args.id}; shepherd will check it.")
+    else:
+        print(f"Noted on {args.id}." + (f" Quiet until {clock(task['quiet_until'])}." if quiet else ""))
+
+
 # --- what herdr runs ------------------------------------------------------------------
 
 
-def observe(task, status, now, notify=True):
+def observe(task, status, now, notify=True, can_prompt=True):
     """Move a task along with herdr's status for its agent, from an event, a send or a tick.
     Only a change counts, so seeing the same status twice does nothing."""
     if status == "unknown" or status == task["status"]:
@@ -832,15 +967,50 @@ def observe(task, status, now, notify=True):
             if notify:
                 note(f"{describe(task)} is blocked: it is waiting on an approval or a question.")
     elif was in ("working", "blocked"):  # idle or done: its turn ended
-        turn_ended(task, now)
+        turn_ended(task, now, can_prompt)
 
 
-def turn_ended(task, now):
-    """Its agent ended a turn: the task is up for review, unless it is waiting on an answer."""
+def turn_ended(task, now, can_prompt=True):
+    """Its agent ended a turn. A worker that reported done or failed is up for review
+    already, and one that asked a question stays blocked: shepherd had a note for each.
+    One that ended its turn without reporting is asked to, once a prompt; the task goes up
+    for review if it ends the next turn without reporting too, or can't be asked. A bare
+    task, whose worker was never told how to report, goes straight there."""
     if task["state"] not in ("working", "blocked") or task["blocked_by"] == "report":
         return
-    move(task, "review", now, "its turn ended")
-    note(f"{describe(task)} finished its turn; it is up for review.")
+    if task["bare"]:
+        move(task, "review", now, "its turn ended")
+        note(f"{describe(task)} finished its turn; it is up for review.")
+    elif can_prompt and not task["nudged_at"]:
+        nudge(task, now)
+    else:
+        unreported(task, now, " again, though asked to" if task["nudged_at"] else "")
+
+
+def nudge(task, now):
+    """Ask a worker that ended its turn without reporting for a report. That is a prompt,
+    so the task is sent again until the worker takes it up; it goes out once the state is
+    saved."""
+    task["nudged_at"] = int(now)
+    move(task, "sent", now, "its turn ended without a report; asked it for one")
+    tid, pane, at = task["id"], task["pane"], task["nudged_at"]
+    later(lambda: send_nudge(tid, pane, at))
+
+
+def send_nudge(tid, pane, at):
+    try:
+        herdr("agent", "prompt", pane, NUDGE.format(id=tid), timeout=15)
+    except HerdrError as e:
+        with state() as data:
+            task = find(data["tasks"], tid)
+            if task and task["state"] == "sent" and task["nudged_at"] == at:
+                unreported(task, time.time(), f", and couldn't be asked to ({e})")
+
+
+def unreported(task, now, why):
+    """Its worker ended its turn without reporting and won't be asked (again): up for review."""
+    move(task, "review", now, f"its turn ended without a report{why}")
+    note(f"{describe(task)} ended its turn without reporting{why}; it is up for review.")
 
 
 def gone(task, now, why):
@@ -930,6 +1100,17 @@ def cmd_tick(args):
                     note(f'{c["id"]} check "{c["label"]}" changed, exit {code}:\n{indent(tail(output))}')
 
 
+def task_options(p):
+    """The options send and spawn share, for the task they open."""
+    p.add_argument("--done-when", metavar="TEXT", help="what done means, checkably; the worker reports against it")
+    p.add_argument("--verify", metavar="CMD", help="a command that checks the work, kept with the task (not run yet)")
+    p.add_argument(
+        "--budget", metavar="DURATION",
+        help=f"how long it should take: 30m, 2h, 1h30m (default {span(BUDGET)}); you get a note when it runs over",
+    )
+    p.add_argument("--bare", action="store_true", help="send the prompt verbatim: no header, no reports asked for, no nudge")
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="shepherd",
@@ -946,6 +1127,7 @@ def main():
     p.add_argument("prompt", nargs="*", help="what to do; read from stdin when left out")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
     p.add_argument("--replace", action="store_true", help="cancel the open task the agent already has, rather than refuse")
+    task_options(p)
 
     p = sub.add_parser("spawn", help="start an agent in a new tab, then send it work")
     p.add_argument("name", help="its herdr agent name, unique: [a-z][a-z0-9_-]{0,31}")
@@ -954,6 +1136,7 @@ def main():
     p.add_argument("--kind", default="omp", help="agent to run: omp (default), claude, codex, ...")
     p.add_argument("--worktree", metavar="BRANCH", help="work on BRANCH in a new git worktree of --cwd, in its own workspace")
     p.add_argument("--as", dest="label", metavar="LABEL", help="the task's name in notes (default: the prompt's start)")
+    task_options(p)
     p.set_defaults(replace=False)
 
     p = sub.add_parser("tasks", help="open tasks, reminders and checks")
@@ -993,21 +1176,36 @@ def main():
     p = sub.add_parser("note", help="leave shepherd a note: for other agents and scripts")
     p.add_argument("text", nargs="+")
 
+    p = sub.add_parser("report", help="(for workers) report on your task: ack, progress, blocked, done or failed")
+    p.add_argument("id", help="your task's id, from the [shepherd] line atop your prompt")
+    p.add_argument(
+        "type", metavar="TYPE",
+        help="ack: your plan, in a line; progress: what changed; blocked: your question, the options and "
+        "what you'll do by default; done: summary, artifacts (paths, commits) and evidence it is done; "
+        "failed: what you tried and why you stopped",
+    )
+    p.add_argument("text", nargs="*", help="the report; read from stdin when left out")
+    p.add_argument(
+        "--quiet-for", metavar="DURATION",
+        help="with ack or progress: expect no screen activity for this long (a long build or test run), "
+        "so shepherd doesn't take the quiet for a stall",
+    )
+
     sub.add_parser("hook", help="(herdr runs this on agent events)")
     sub.add_parser("tick", help="(herdr runs this every 30s)")
 
-    # Older argparse (Python 3.9's, for one) leaves prompt words that follow an option
-    # (send w1:p3 --as flaky fix the test) unparsed; they are still the prompt.
+    # Older argparse (Python 3.9's, for one) leaves words that follow an option (send w1:p3
+    # --as flaky fix the test) unparsed; they are still the prompt, or the report.
     args, extra = parser.parse_known_args()
-    if extra and args.cmd in ("send", "spawn") and not any(word.startswith("-") for word in extra):
-        args.prompt += extra
+    if extra and args.cmd in ("send", "spawn", "report") and not any(word.startswith("-") for word in extra):
+        (args.text if args.cmd == "report" else args.prompt).extend(extra)
     elif extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     commands = {
         "open": cmd_open, "popup": cmd_popup, "agents": cmd_agents, "send": cmd_send,
         "spawn": cmd_spawn, "tasks": cmd_tasks, "task": cmd_task, "close": cmd_close,
         "reopen": cmd_reopen, "remind": cmd_remind, "check": cmd_check, "forget": cmd_forget,
-        "note": cmd_note, "hook": cmd_hook, "tick": cmd_tick,
+        "note": cmd_note, "report": cmd_report, "hook": cmd_hook, "tick": cmd_tick,
     }
     try:
         commands[args.cmd or "open"](args)

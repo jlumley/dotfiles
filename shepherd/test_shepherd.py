@@ -176,7 +176,7 @@ class Ledger(Base):
         self.assertEqual(t["prompt"], self.herdr.prompts[0][1])
 
     def test_a_turn_ending_puts_the_task_up_for_review_and_keeps_it(self):
-        self.ok("send", "alpha", "--as", "x", "do it")
+        self.ok("send", "alpha", "--bare", "--as", "x", "do it")
         self.later(60)
         self.status("w1:p1", "done")
         t = self.tasks()["t1"]
@@ -212,7 +212,7 @@ class Ledger(Base):
         self.assertEqual(self.tasks()["t1"]["result"], "its agent stopped running")
 
     def test_a_task_up_for_review_stays_there_when_its_agent_goes(self):
-        self.ok("send", "alpha", "do it")
+        self.ok("send", "alpha", "--bare", "do it")
         self.status("w1:p1", "idle")
         self.assertEqual(self.tasks()["t1"]["state"], "review")
         self.notes()
@@ -242,10 +242,10 @@ class Ledger(Base):
         task = {"id": "t9", **sh.blank(START)}
         sh.move(task, "working", START)
         sh.move(task, "review", START)
-        with self.assertRaises(ValueError):
-            sh.move(task, "working", START)
         sh.move(task, "done", START + 5)
         self.assertEqual((task["state"], task["closed_at"]), ("done", START + 5))
+        with self.assertRaises(ValueError):
+            sh.move(task, "working", START + 6)
         sh.move(task, "sent", START + 6)
         self.assertIsNone(task["closed_at"])
         self.assertEqual([text for _, text in task["log"]], ["working", "review", "done", "sent"])
@@ -360,6 +360,191 @@ class Closing(Base):
         self.assertIn("do the thing", self.ok("task", "t1"))
 
 
+class Framing(Base):
+    def test_the_prompt_goes_out_between_a_header_and_a_footer(self):
+        self.ok("send", "alpha", "--done-when", "the suite passes", "--budget", "30m", "--verify", "make test", "fix", "it")
+        sent = self.herdr.prompts[0][1]
+        self.assertTrue(sent.startswith("[shepherd] Task t1, budget 30m.\nDone when: the suite passes\n\nfix it\n\n"))
+        self.assertIn('shepherd report t1 <type> "<text>"', sent)
+        self.assertTrue(sent.endswith("End every turn with done, blocked or failed."))
+        t = self.tasks()["t1"]
+        self.assertEqual(
+            (t["prompt"], t["budget"], t["done_when"], t["verify"], t["bare"]),
+            (sent, 1800, "the suite passes", "make test", False),
+        )
+
+    def test_bare_goes_out_verbatim(self):
+        self.ok("send", "alpha", "--bare", "do", "exactly", "this")
+        self.assertEqual(self.herdr.prompts[0][1], "do exactly this")
+        self.assertTrue(self.tasks()["t1"]["bare"])
+
+    def test_more_work_gets_a_short_footer(self):
+        self.ok("send", "alpha", "--done-when", "green", "do it")
+        self.ok("send", "t1", "--budget", "10m", "and this")
+        more = self.herdr.prompts[-1][1]
+        self.assertTrue(more.startswith("[shepherd] More work on task t1, budget 10m.\nDone when: green\n\nand this"))
+        self.assertIn("Report as before: shepherd report t1 ack|progress|blocked|done|failed", more)
+        self.assertNotIn("ack       first", more)
+
+    def test_a_bad_budget_is_refused_before_anything_goes_out(self):
+        self.assertIn("--budget takes a duration", self.fails("send", "alpha", "--budget", "soon", "do it"))
+        self.assertEqual(self.herdr.prompts, [])
+
+
+class Reports(Base):
+    def setUp(self):
+        super().setUp()
+        self.ok("send", "alpha", "--as", "x", "--done-when", "the suite passes", "fix it")
+
+    def report(self, *argv, stdin=""):
+        return self.ok("report", "t1", *argv, stdin=stdin)
+
+    def test_an_ack_takes_a_task_out_of_sent_without_a_note(self):
+        self.herdr.starts = None
+        self.ok("send", "beta", "do it")
+        self.later(5)
+        self.assertIn("Noted on t2", self.ok("report", "t2", "ack", "plan:", "read, fix, test"))
+        t = self.tasks()["t2"]
+        self.assertEqual((t["state"], t["last_report_at"]), ("working", START + 5))
+        self.assertEqual(t["reports"], [{"at": START + 5, "type": "ack", "text": "plan: read, fix, test"}])
+        self.assertEqual(self.notes(), [])
+
+    def test_progress_can_ask_for_quiet_until_it_lapses(self):
+        self.report("progress", "--quiet-for", "20m", "running", "the", "suite")
+        t = self.tasks()["t1"]
+        self.assertEqual((t["quiet_until"], t["reports"][-1]["quiet_for"]), (START + 1200, 1200))
+        self.assertEqual(t["reports"][-1]["text"], "running the suite")
+        self.assertIn("quiet until", self.ok("tasks"))
+        self.report("progress", "the suite passed")
+        self.assertIsNone(self.tasks()["t1"]["quiet_until"])
+        self.assertEqual(self.notes(), [])
+
+    def test_blocked_notes_once_and_holds_through_the_turn_end(self):
+        self.report("blocked", "Which DB? A or B. Default: A.")
+        t = self.tasks()["t1"]
+        self.assertEqual((t["state"], t["blocked_by"]), ("blocked", "report"))
+        [n] = self.notes()
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) is blocked and asks:\n    Which DB? A or B. Default: A.', n)
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.tasks()["t1"]["state"], "blocked")
+        self.assertEqual((self.notes(), len(self.herdr.prompts)), ([], 1))
+
+    def test_done_puts_it_up_for_review_once(self):
+        self.later(60)
+        self.report("done", "fixed in abc123; the suite passes (42 tests)")
+        t = self.tasks()["t1"]
+        self.assertEqual(
+            (t["state"], t["state_at"], t["result"]),
+            ("review", START + 60, "fixed in abc123; the suite passes (42 tests)"),
+        )
+        [n] = self.notes()
+        self.assertIn("reports done; it is up for review.\nDone when: the suite passes\n    fixed in abc123", n)
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        self.assertEqual((self.notes(), len(self.herdr.prompts)), ([], 1))
+
+    def test_failed_is_up_for_review_with_the_failure(self):
+        self.report("failed", "the API needs a key I don't have")
+        t = self.tasks()["t1"]
+        self.assertEqual((t["state"], t["result"]), ("review", "failed: the API needs a key I don't have"))
+        self.assertIn("reports failed; it is up for review.", self.notes()[0])
+
+    def test_text_can_come_on_stdin(self):
+        self.report("done", stdin="summary\n- one\n- two\n")
+        self.assertEqual(self.tasks()["t1"]["reports"][-1]["text"], "summary\n- one\n- two")
+
+    def test_a_bad_report_says_how_to_report(self):
+        for argv, says in [
+            (("t9", "done", "x"), "no task t9;"),
+            (("t1", "finished", "x"), "no report type 'finished';"),
+            (("me", "done", "x"), "no task 'me';"),
+        ]:
+            error = self.fails("report", *argv)
+            self.assertIn(says, error)
+            self.assertIn("usage: shepherd report <task-id> ack|progress|blocked|done|failed", error)
+            self.assertNotIn("\n", error)
+        self.assertIn("say what happened", self.fails("report", "t1", "done"))
+        self.assertIn("goes with progress", self.fails("report", "t1", "done", "--quiet-for", "5m", "x"))
+        self.assertEqual(self.tasks()["t1"]["reports"], [])
+
+    def test_a_report_on_a_closed_task_is_kept_but_changes_nothing(self):
+        self.ok("close", "t1", "--result", "done by hand")
+        self.assertIn("is closed (done)", self.report("failed", "couldn't finish"))
+        self.assertNotIn("t1", self.tasks())
+        last = self.history()[-1]
+        self.assertEqual((last["state"], last["result"]), ("done", "done by hand"))
+        self.assertEqual(last["reports"][-1]["text"], "couldn't finish")
+        self.assertEqual(self.notes(), [])
+        self.assertIn("couldn't finish", self.ok("task", "t1"))
+
+    def test_long_reports_are_cut_short_in_notes(self):
+        self.report("done", "x" * 5000)
+        [n] = self.notes()
+        self.assertLess(len(n), sh.NOTE_CHARS + 400)
+        self.assertIn("`shepherd task t1` has all of it", n)
+        self.assertEqual(len(self.tasks()["t1"]["reports"][-1]["text"]), sh.REPORT_CHARS)
+
+    def test_a_task_keeps_its_latest_reports(self):
+        for i in range(sh.KEEP_REPORTS + 2):
+            self.report("progress", f"step {i}")
+        texts = [r["text"] for r in self.tasks()["t1"]["reports"]]
+        self.assertEqual((len(texts), texts[0]), (sh.KEEP_REPORTS, "step 2"))
+
+
+class Nudging(Base):
+    def test_a_turn_ended_without_a_report_gets_one_nudge(self):
+        self.ok("send", "alpha", "--as", "x", "fix it")
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.herdr.prompts[-1], ("w1:p1", sh.NUDGE.format(id="t1")))
+        self.assertIn("shepherd report t1 done|blocked|failed", self.herdr.prompts[-1][1])
+        t = self.tasks()["t1"]
+        self.assertEqual((t["state"], t["nudged_at"]), ("sent", START))
+        self.assertEqual(self.notes(), [])
+        self.assertIn("(asked to report)", self.ok("tasks"))
+        self.status("w1:p1", "working")
+        self.assertEqual(self.tasks()["t1"]["state"], "working")
+        self.status("w1:p1", "idle")
+        self.assertEqual(len(self.herdr.prompts), 2)  # the prompt and one nudge
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        [n] = self.notes()
+        self.assertIn('t1 "x" (omp, tab "one", w1:p1) ended its turn without reporting again, though asked to', n)
+
+    def test_a_report_after_the_nudge_has_the_last_word(self):
+        self.ok("send", "alpha", "fix it")
+        self.status("w1:p1", "idle")
+        self.status("w1:p1", "working")
+        self.ok("report", "t1", "done", "fixed")
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        self.assertEqual(len(self.notes()), 1)
+        self.assertEqual(len(self.herdr.prompts), 2)
+
+    def test_more_work_earns_another_nudge(self):
+        self.ok("send", "alpha", "fix it")
+        self.status("w1:p1", "idle")
+        self.status("w1:p1", "working")
+        self.status("w1:p1", "idle")
+        self.ok("send", "t1", "one more thing")
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.herdr.prompts[-1][1], sh.NUDGE.format(id="t1"))
+        self.assertEqual(len(self.herdr.prompts), 4)
+
+    def test_a_bare_task_is_never_nudged(self):
+        self.ok("send", "alpha", "--bare", "fix it")
+        self.status("w1:p1", "idle")
+        self.assertEqual(len(self.herdr.prompts), 1)
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        self.assertIn("finished its turn; it is up for review", self.notes()[0])
+
+    def test_an_agent_that_cant_be_prompted_is_noted_at_once(self):
+        self.ok("send", "alpha", "fix it")
+        self.herdr.refuse = "agent_prompt_unsupported"
+        self.status("w1:p1", "idle")
+        self.assertEqual(self.tasks()["t1"]["state"], "review")
+        [n] = self.notes()
+        self.assertIn("ended its turn without reporting, and couldn't be asked to", n)
+
+
 class OldState(Base):
     """A state file written before the ledger keeps working."""
 
@@ -396,6 +581,13 @@ class OldState(Base):
         self.herdr.add("w1:p3")
         self.ok("send", "w1:p3", "do it")
         self.assertIn("t31", self.tasks())
+
+    def test_more_work_on_an_old_task_explains_reports_in_full(self):
+        self.ok("send", "t26", "one more thing")
+        sent = self.herdr.prompts[-1][1]
+        self.assertIn("More work on task t26, budget 45m", sent)
+        self.assertIn("ack       first", sent)
+        self.assertFalse(self.tasks()["t26"]["bare"])
 
 
 if __name__ == "__main__":
