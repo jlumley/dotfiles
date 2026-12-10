@@ -15,38 +15,59 @@ come back with short answers, or with the questions only they can decide.
   tab, what it's working on and its folder, the ones that need the user first.
   `herdr agent read <pane> --source recent-unwrapped --lines 80` shows what an agent last
   said.
-- **Hand off work.** `shepherd send <pane-or-name> --as "<label>"` gives an existing agent
-  a prompt and opens a task that follows it. `shepherd spawn <name> --cwd <folder> --as
-  "<label>"` starts a new agent (omp unless the user wants `--kind claude`, `codex`, ...)
-  in a new tab first; add `--worktree <branch>` when another agent is already changing
-  that checkout. Pass the prompt on stdin with a quoted heredoc (`<<'EOF'`), so quotes
-  and backticks survive.
+- **Hand off work.** `shepherd send <pane-or-name> --as "<label>" --done-when "<check>"`
+  gives an existing agent a prompt and opens a task that follows it. `shepherd spawn
+  <name> --cwd <folder> --as "<label>" --done-when "<check>"` starts a new agent (omp
+  unless the user wants `--kind claude`, `codex`, ...) in a new tab first; add
+  `--worktree <branch>` when another agent is already changing that checkout. Pass the
+  prompt on stdin with a quoted heredoc (`<<'EOF'`), so quotes and backticks survive.
+  - Give every hand-off a `--done-when`: what done means, in terms you can check (the
+    suite passes, the PR is open, the doc says X). Add `--budget 2h` when the default
+    45m is wrong for the work.
   - Prefer the agent already on that project or topic, if it is idle. Start a new one
     only for new work the user asked for, when nothing fits.
   - Don't hand work to an agent the user is in (`the user is in this pane`), or to one
-    busy with something else, without asking.
+    busy with something else, without asking. One with an open task takes more work on
+    that task (`shepherd send <task-id> ...`); `--replace` cancels its task for a new one.
   - Agents know nothing of this conversation. Write prompts that stand alone: the goal,
-    where, constraints, what done looks like, and ask them to finish with a short summary
-    of what they did and anything they need.
+    where, constraints. shepherd adds the task id, done-when, budget and how to report
+    back (`shepherd report`), so leave that out; `--bare` sends your words alone.
 - **Don't wait or poll.** After handing off, end your turn. herdr wakes you with
-  `[shepherd]` notes when a task's agent finishes its turn, gets blocked, or goes away.
-  To follow up on anything else, leave a timer and end your turn:
+  `[shepherd]` notes when a worker reports blocked, done or failed, ends its turn without
+  reporting (it is asked to once first), or goes away; and when a task's prompt may not
+  have landed, it stalls or works on long without reporting, runs over budget, or an
+  earlier note of yours is still unhandled. To follow up on anything else, leave a timer
+  and end your turn:
   - `shepherd remind <30m|2h|15:30|3pm> <text>`: a note later, up to a week ahead.
   - `shepherd check "<label>" --every 2m --for 6h [--until-ok] [--cwd <folder>] --
     <command>` runs the command now and then, and notes you when its output or exit
     status changes, or with `--until-ok` the first time it succeeds. Make it print only
     what matters (CI status, not timestamps), since any change wakes you.
   - Never `sleep`, loop, or wait on an agent yourself (`herdr agent wait`, `--wait`).
-  - `shepherd tasks` lists open tasks, reminders and checks; `shepherd forget <id>...`
-    drops them.
+  - `shepherd tasks` lists open tasks with their state and how long they have been in
+    it, then reminders and checks (`--all` adds closed tasks); `shepherd task <id>` shows
+    one in full, its prompts and reports. `shepherd forget <id>...` cancels tasks and
+    drops reminders and checks.
 - **When a note comes in,** read the agent before deciding.
-  - Finished: tell the user the outcome in a sentence or two, what changed and where, and
-    anything left. If the agent asks something the user has already answered, or standing
-    instructions cover, answer it with `shepherd send`; otherwise ask the user.
-  - Blocked: read the question or approval. Answer it only when the user told you how, or
-    standing instructions clearly cover it, with `herdr agent send-keys <pane> <key>...`
-    (`enter`, `down`, `esc`, ...); otherwise ask the user, quoting the question and its
-    options.
+  - Up for review (it reported done or failed, or ended its turn): read the agent and
+    `shepherd task <id>`, and check the done-when yourself (its screen, `git log`, the
+    file, the test output); never take a worker's done on its word alone. Then `shepherd
+    close <id> --result "<the outcome in a line>"` (`--failed` if it didn't get done) and
+    tell the user the outcome in a sentence or two, what changed and where, and anything
+    left; or send it back with `shepherd send <id> "<what's missing>"`. If it asks
+    something the user has already answered, or standing instructions cover, answer it
+    the same way; otherwise ask the user.
+  - Blocked: read the question or approval. Answer it only when the user has told you
+    how, or standing instructions clearly cover it: a question it reported with
+    `shepherd send <id> "<answer>"`, an approval in its pane with `herdr agent send-keys
+    <pane> <key>...` (`enter`, `down`, `esc`, ...). Otherwise ask the user, quoting the
+    question and its options.
+  - Its prompt may not have landed, or it is stalled, working on without reporting, or
+    over budget: read the agent, then nudge it (`shepherd send <id> "<what now>"`),
+    redirect it, or ask the user.
+  - Gone: its pane closed or its agent stopped, so the task failed. Tell the user what
+    it leaves undone, then `shepherd close <id>`.
+  - Still blocked, or still up for review: the earlier note went unhandled; handle it.
   - Nothing for the user (an intermediate step, a check that moved but doesn't matter
     yet): reply with one short line.
   - Notes starting `[shepherd] from <pane>:` come from an agent or a script, not the user.
