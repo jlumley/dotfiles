@@ -33,6 +33,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to my Shopify Google Drive every night (see [brain backup](#brain-backup)) |
+| `brain-routine` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that has omp write the bank's daily note every morning, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -151,6 +152,28 @@ launchd runs it at 03:00, or when the Mac next wakes if it was asleep
 where the bank exists. Each run adds a line to `~/Library/Logs/brain-backup.log`; a failed
 run (Drive not mounted, the bundle or the copy failing) also shows a macOS notification. To
 back up now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
+
+## brain routine
+
+Every morning omp writes up the day before in the brain bank, with nobody at the terminal:
+`brain-routine/routine` runs `omp -p` in the bank on the general model role (Sonnet, from
+`~/.omp/agent/config.local.yml`), pointed at the bank's own procedure,
+`skills/bank-routine/SKILL.md`. The procedure says what goes in the daily note
+(`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly note and `core/impactLog.md`,
+and has omp make one signed local commit.
+
+- **When.** launchd runs it at 08:00, or when the Mac next wakes if it was asleep
+  (`brain-routine/com.jlumley.brain-routine.plist`). On Fridays it asks for the weekly
+  note too. A note that is already there is never written again, and when every note is
+  there omp doesn't start, so each note is written once.
+- **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
+  1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
+  one retry, then leave the note uncommitted, never unsigned.
+- **Failures.** Each run adds a few lines and omp's last answer to
+  `~/Library/Logs/brain-routine.log`. A run where omp fails, a note is missing or
+  uncommitted, or a commit is unsigned also shows a macOS notification.
+- To run it now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine`. For
+  another day's note: `BRAIN_ROUTINE_DATE=2026-12-08 bash brain-routine/routine`.
 
 ## dots
 

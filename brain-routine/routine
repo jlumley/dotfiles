@@ -1,0 +1,75 @@
+#!/bin/bash
+# The brain bank's morning routine: the daily note on the day before, and on Fridays the
+# weekly note too. omp writes them, following the bank's own procedure
+# (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
+# launchd runs this at 08:00 (com.jlumley.brain-routine.plist).
+#
+# - A note is written once: one already in history/daily/ is left alone, and omp doesn't
+#   start when every note is there. So a run on wake and the 08:00 run of the same
+#   morning write it once.
+# - omp runs without a terminal (omp -p) on the general model role (Sonnet, set in
+#   ~/.omp/agent/config.local.yml). It stops after 45 minutes, and is killed 5 later.
+# - Commits are signed through 1Password, which waits while it is locked: omp is told to
+#   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
+# - Unless every note is there and committed, signed, a macOS notification says what is
+#   wrong. Each run's lines and omp's last answer go to ~/Library/Logs/brain-routine.log.
+#
+# BRAIN_ROUTINE_DATE=YYYY-MM-DD writes that day's note instead of yesterday's.
+
+bank=$HOME/.brain/memory-bank/personal
+procedure=$bank/skills/bank-routine/SKILL.md
+
+log() { echo "$(date '+%F %T') $*"; }
+
+fail() {
+  log "failed: $1"
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "brain notes failed"' \
+    -e 'end run' "$1" >/dev/null || log "the notification failed too"
+  exit 1
+}
+
+# What a terminal has: omp (through devx), git and gh come from Shopify's tec toolchain,
+# and the model roles from config.local.yml, which ~/.zshenv loads.
+init=$HOME/.local/state/tec/profiles/base/current/global/init
+[ -x "$init" ] && eval "$("$init" bash)"
+PATH=$HOME/.local/bin:$PATH
+export PI_CONFIG_FILES=$HOME/.omp/agent/config.local.yml
+
+cd "$bank" || fail "no bank at $bank"
+[ -f "$procedure" ] || fail "no procedure at $procedure"
+
+date=${BRAIN_ROUTINE_DATE:-$(date -v-1d +%F)}
+today=$(date +%F)
+daily=history/daily/${date%-*}/$date-dailyNote.md
+weekly=history/daily/${today%-*}/$today-weeklyNote.md
+notes=() ask=
+[ -e "$daily" ] || { notes+=("$daily"); ask="the daily note for $date"; }
+if [ "$(date +%u)" = 5 ] && [ ! -e "$weekly" ]; then
+  notes+=("$weekly")
+  ask="${ask:+$ask, then }the weekly note for the week ending today, $today"
+fi
+[ ${#notes[@]} = 0 ] && { log "nothing to write: the notes for $date are there"; exit 0; }
+
+log "writing ${notes[*]}"
+start=$(git rev-parse HEAD)
+timeout -k 1m 50m omp -p --model @general --max-time 45m \
+  "Follow the procedure in $procedure to write $ask. Give each commit attempt at most 2 minutes: signing waits while 1Password is locked."
+status=$?
+
+problems=()
+[ $status = 0 ] || problems+=("omp exited $status") # 124: timed out
+for note in "${notes[@]}"; do
+  if [ ! -e "$note" ]; then
+    problems+=("no ${note##*/}")
+  elif [ -n "$(git status --porcelain -- "$note")" ]; then
+    problems+=("${note##*/} not committed")
+  fi
+done
+for commit in $(git rev-list "$start..HEAD"); do
+  git cat-file commit "$commit" | grep -q '^gpgsig' || problems+=("unsigned commit $commit")
+done
+if [ ${#problems[@]} != 0 ]; then
+  printf -v message '%s; ' "${problems[@]}"
+  fail "${message%; }"
+fi
+log "done: ${notes[*]}"

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The brain bank's morning routine, run by launchd: brain-routine/routine says what it does.
+  brain-routine/install copies this into ~/Library/LaunchAgents on the Mac that has the
+  bank, with @DOTFILES@ (this checkout) and @HOME@ filled in, because launchd expands
+  neither ~ nor $HOME.
+
+  It runs at 08:00. If the Mac is asleep then, launchd runs it when the Mac wakes (several
+  missed mornings make one run). A morning the Mac spends shut down or logged out is
+  skipped.
+
+  To run it now: launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.jlumley.brain-routine</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@DOTFILES@/brain-routine/routine</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>8</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <!-- A few lines per run, and omp's last answer. A failed run also shows a notification. -->
+  <key>StandardOutPath</key>
+  <string>@HOME@/Library/Logs/brain-routine.log</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/Library/Logs/brain-routine.log</string>
+  <!-- The GUI login session, where 1Password signs commits and notifications show. -->
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+</dict>
+</plist>
