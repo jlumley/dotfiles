@@ -53,17 +53,6 @@ description = "to-dos (t)"
 width = "80%"
 height = "80%"
 
-# prefix+a: shepherd (shepherd/), the chief of staff for the other agents, in a popup over
-# whatever you're doing; starts it first if it isn't running, with the board (shepherd board
-# --help) docked in a narrow pane beside it in its workspace. ctrl+b q puts it away.
-[[keys.command]]
-key = "prefix+a"
-type = "popup"
-command = "\"$HOME/.local/bin/shepherd\" popup"
-description = "shepherd"
-width = "80%"
-height = "80%"
-
 [ui]
 sidebar_width = 48                # default 26; fits the top 10 to-dos (herdr-todos and herdr-now-playing read this)
 sidebar_max_width = 48            # default 36 would clamp sidebar_width
@@ -71,12 +60,11 @@ agent_panel_sort = "priority"     # agents that need you come first
 status_indicators = "symbols"     # blocked/working/done/idle differ by shape, not just colour
 
 # herdr has no timer for scripts, so tab bar command entries refresh the TODO panel every
-# 10s and the now-playing rows above it every second, and give shepherd its reminders and
-# checks every 30s. None prints anything, so nothing shows in the tab bar.
+# 10s and the now-playing rows above it every second. Neither prints anything, so nothing
+# shows in the tab bar.
 tab_bar_right = [
   { type = "command", command = "\"$HOME/.local/bin/herdr-todos\"", interval_seconds = 10, timeout_seconds = 5 },
   { type = "command", command = "\"$HOME/.local/bin/herdr-now-playing\"", interval_seconds = 1, timeout_seconds = 5 },
-  { type = "command", command = "\"$HOME/.local/bin/shepherd\" tick", interval_seconds = 30, timeout_seconds = 25 },
 ]
 
 # Agent rows show what each agent is doing (its terminal title) instead of

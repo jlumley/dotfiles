@@ -27,7 +27,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
-| `shepherd` | shepherd, a chief of staff for the agents in herdr (see [shepherd](#shepherd)): `shepherd` in `~/.local/bin`; its folder `~/.local/share/shepherd`, with `AGENTS.md` linked and `MEMORY.md` copied once; `~/.omp/agent/extensions/shepherd.ts`; and `shepherd/` linked as a herdr plugin |
+| `shepherd` | nothing: shepherd is retired, its code kept (see [shepherd](#shepherd-retired)) |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
@@ -46,7 +46,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - [Hammerspoon](https://www.hammerspoon.org) on macOS: `brew install --cask hammerspoon`.
 - omp, which runs through Shopify's `devx`; the `tec` lines in `.zshrc`, `.zprofile` and
   `.bashrc` come from Shopify's tec agent.
-- Python 3.9 or newer for `t`, `herdr-todos` and `shepherd` (macOS: `/usr/bin/python3`
+- Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3`
   from the Xcode Command Line Tools; Debian: `apt install python3`). `herdr-now-playing`
   needs `swiftc`, also from the Command Line Tools.
 - Google Drive for desktop, signed in to the Shopify account, for `brain-backup`.
@@ -84,54 +84,15 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   disappear when Spotify stops. It caches the current track's details in
   `~/.local/state/herdr-now-playing`.
 
-## shepherd
+## shepherd (retired)
 
-shepherd is a chief of staff for the agents in herdr: one omp agent that runs the others.
-Ask it for something and it hands the work to the right agent, keeps track of it, and
-tells you how it went, or asks you when it needs a decision.
-
-- **Talking to it.** `prefix+a` opens shepherd in a popup over whatever you're doing, and
-  `ctrl+b q` puts it away; `shepherd` in a shell switches to its workspace instead. Either
-  starts it if it isn't running.
-- **The board.** In shepherd's workspace, a narrow pane on the right of its chat (about a
-  third of it, 44 to 64 columns) runs `shepherd board --watch`: one screen on what needs
-  you (blocked, up for review, gone, stalled, working on without a report, over budget),
-  what is working, who is idle and what closed today, and for a task in a git checkout its
-  branch, commits beyond main, uncommitted files and whether it is pushed. It reads the
-  ledger, one herdr snapshot and local git refs and calls no model, takes no lock and
-  writes nothing, so it costs nothing to leave open. `shepherd` and `prefix+a` put the
-  pane there when it is missing, once and without taking focus from the chat; `shepherd
-  board --dock` adds it to a session that is already running, and `--undock` (or `q` in
-  the pane) puts it away without touching shepherd. It is a pane because herdr's sidebar
-  rows are full (Spotify and the to-dos use its 16). `shepherd board` prints it once in
-  any terminal, and `--json` gives scripts the same data.
-- **What it does.** It knows who is doing what (`shepherd agents`), hands work to an
-  agent already on that project or starts one in a new tab, in its own git worktree if
-  another agent is in the checkout (`shepherd send`, `shepherd spawn`). Each hand-off is
-  a task on its ledger (`shepherd tasks`): the prompt goes out with the task's id, what
-  done means and a time budget, and the agent reports back with `shepherd report`.
-  shepherd comes back when the agent reports, finishes its turn, gets blocked on an
-  approval or a question, or goes away, checks the outcome, and closes the task. It also
-  takes reminders (`shepherd remind 30m …`) and watches commands, like a CI status,
-  until their output changes or they succeed (`shepherd check`).
-- **What it asks first.** Deploying, pushing or merging; deleting things; anything near
-  production or secrets; answering an agent's question you haven't told it how to answer;
-  starting agents for work you didn't ask for. It never stops or closes an agent by itself.
-- **Its folder,** `~/.local/share/shepherd`, holds its role, `AGENTS.md` (linked from
-  `shepherd/AGENTS.md`: edit it to change how shepherd works), and `MEMORY.md`, the
-  standing instructions and facts it keeps as you tell it things. The memory stays on
-  each machine.
-- **How it hears news.** herdr runs `shepherd hook` when an agent's state changes (the
-  `shepherd/herdr-plugin.toml` plugin), and `shepherd tick` every 30s from a tab bar
-  command entry, for reminders, checks and a watch over open tasks: a prompt that didn't
-  land, an agent that stalls, works on without reporting or runs over its budget, and
-  whatever a missed event left wrong. Both leave notes in
-  `~/.local/state/shepherd/inbox`, and `shepherd.ts`, an omp extension that only acts in
-  shepherd's own session, hands them to shepherd as a message queued behind its current
-  turn, so a note never interrupts it or lands in what you're typing. shepherd's model
-  only runs when there is news, so it costs nothing while nothing happens. Its open
-  tasks, reminders and checks are in `~/.local/state/shepherd/state.json`, closed tasks
-  in `history.jsonl` beside it; `python3 -m unittest discover -s shepherd` tests it.
+shepherd was a chief of staff for the agents in herdr: one omp agent that handed work to
+the others and reported back. I retired it on 2026-12-11 for one long-lived lead per
+project, each in its own herdr tab, that I talk to directly. Its code, tests and role
+(`shepherd/AGENTS.md`) stay in `shepherd/`, but nothing installs or runs it: no `prefix+a`,
+no `shepherd tick`, no herdr plugin, and `./install` skips the folder (its installer is
+`shepherd/install.retired`). Its memory, `~/.local/share/shepherd/MEMORY.md`, stays on
+this machine. The commit that retired it says how to bring it back.
 
 ## brain backup
 
