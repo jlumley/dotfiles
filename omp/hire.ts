@@ -25,9 +25,11 @@ export default function (pi) {
     description: "Hire this session as a project's middle manager for its repo",
     handler: async (_args, ctx) => {
       const top = git(ctx.cwd, "rev-parse", "--show-toplevel") ?? ctx.cwd;
-      const repo = basename(top);
       // Project READMEs name repos as owner/name, e.g. Shopify/clickhouse-platform.
-      const slug = git(top, "remote", "get-url", "origin")?.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? repo;
+      const origin = git(top, "remote", "get-url", "origin")?.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/)?.[1];
+      // Named after origin when there is one, so a worktree's manager gets its repo's name, not the folder's.
+      const repo = origin?.split("/")[1] ?? basename(top);
+      const slug = origin ?? repo;
 
       // Lines look like "- <name> (<status>) - projects/generic/<folder> - <aliases>".
       const activeProjects = readFileSync(join(bank, "core/activeProjects.md"), "utf8");
