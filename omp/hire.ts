@@ -1,9 +1,9 @@
 // /hire makes this session a middle manager: one long-lived agent per repo on a project, in
-// its own herdr tab. It lists the brain bank's active projects (those whose README names this
-// repo first) plus "New project", names the session "<project> · <repo>" for herdr's sidebar,
-// makes the manager's notes file and the project's watercooler (the shared log where the
-// managers gossip), then sends the brief. The rules live in lead-rules.md. Notes files keep
-// the lead-notes-*.md name that the bank routine reads.
+// its own herdr tab. It lists the brain bank's active projects, first those this repo already
+// has notes in or whose README names it, plus "New project"; names the session
+// "<project> · <repo>" for herdr's sidebar; makes the manager's notes file and the project's
+// watercooler (the shared log where the managers gossip); then sends the brief. The rules live
+// in lead-rules.md. Notes files keep the lead-notes-*.md name that the bank routine reads.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -34,8 +34,13 @@ export default function (pi) {
       const first = [];
       const rest = [];
       for (const [, description, label] of activeProjects.matchAll(/^- (.+?) - projects\/generic\/(\S+)/gm)) {
-        const readme = join(projects, label, "README.md");
-        (existsSync(readme) && readFileSync(readme, "utf8").includes(slug) ? first : rest).push({ label, description });
+        // First: projects this repo already has notes in (rehiring after a restart), or whose README names it.
+        const folder = join(projects, label);
+        const readme = join(folder, "README.md");
+        const ours =
+          existsSync(join(folder, "local", `lead-notes-${repo}.md`)) ||
+          (existsSync(readme) && readFileSync(readme, "utf8").includes(slug));
+        (ours ? first : rest).push({ label, description });
       }
       const choice = await ctx.ui.select(`Hire this session as ${repo}'s middle manager on`, [
         ...first,
