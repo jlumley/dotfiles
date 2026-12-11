@@ -3,6 +3,7 @@
 # config.yml is omp's global settings; omp's own writes (/settings, omp config set) go
 # through the link, so they show up here as git changes.
 # herdr-omp-task.ts feeds the $task token used by herdr/config.toml's omp sidebar rows.
+# vibe-on-start.ts starts each new interactive session in vibe mode; omp has no setting for it.
 # everforest-kitty.json is kitty/everforest.conf's palette as an omp theme. It is not
 # named "everforest" because a built-in theme of the same name would win over this file.
 
@@ -15,4 +16,5 @@ link() {
 
 link omp/config.yml "$HOME/.omp/agent/config.yml"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
+link omp/vibe-on-start.ts "$HOME/.omp/agent/extensions/vibe-on-start.ts"
 link omp/everforest-kitty.json "$HOME/.omp/agent/themes/everforest-kitty.json"
