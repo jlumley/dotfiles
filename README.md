@@ -30,6 +30,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `shepherd` | shepherd, a chief of staff for the agents in herdr (see [shepherd](#shepherd)): `shepherd` in `~/.local/bin`; its folder `~/.local/share/shepherd`, with `AGENTS.md` linked and `MEMORY.md` copied once; `~/.omp/agent/extensions/shepherd.ts`; and `shepherd/` linked as a herdr plugin |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
+| `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to my Shopify Google Drive every night (see [brain backup](#brain-backup)) |
 

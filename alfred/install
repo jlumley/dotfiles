@@ -1,0 +1,21 @@
+#!/bin/bash
+# Install Alfred workflows (macOS only). Run from the repo root, as ../install does.
+# Alfred itself (brew install --cask alfred) and its Powerpack, which runs workflows, stay manual.
+# Alfred writes workflow edits through the link, so they show up here as git changes.
+
+[ "$(uname -s)" = Darwin ] || exit 0
+
+# Alfred's preferences folder can be moved (to sync it); prefs.json says where it is now.
+prefs=$(plutil -extract current raw -o - "$HOME/Library/Application Support/Alfred/prefs.json" 2>/dev/null)
+if [ ! -d "$prefs/workflows" ]; then
+  echo "alfred: no workflows folder (Alfred not set up on this Mac), skipping"
+  exit 0
+fi
+
+# Alfred names a workflow's folder user.workflow.<UUID>; this one's UUID is fixed so a re-run
+# replaces the link. A real folder in its place goes aside outside workflows/, where Alfred
+# would load it as a second copy.
+uid=user.workflow.35D89676-3395-4511-9FD0-D00156B7A5B3
+target=$prefs/workflows/$uid
+[ -e "$target" ] && [ ! -L "$target" ] && mv "$target" "$prefs/$uid.pre-dotfiles"
+ln -sfn "$PWD/alfred/open-quick-site" "$target"

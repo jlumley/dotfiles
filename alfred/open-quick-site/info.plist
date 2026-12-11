@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>bundleid</key>
+	<string>io.shopify.jlumley.open-quick-site</string>
+	<key>connections</key>
+	<dict>
+		<key>0852E7F4-E5DA-40FB-94F0-FF6B9B05C4DC</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>14DEFA3F-C91A-49EE-8698-288F531B0458</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+		<key>C510DCC0-D9A6-4945-B457-DF99B75FFDCA</key>
+		<array>
+			<dict>
+				<key>destinationuid</key>
+				<string>0852E7F4-E5DA-40FB-94F0-FF6B9B05C4DC</string>
+				<key>modifiers</key>
+				<integer>0</integer>
+				<key>modifiersubtext</key>
+				<string></string>
+				<key>vitoclose</key>
+				<false/>
+			</dict>
+		</array>
+	</dict>
+	<key>createdby</key>
+	<string>Jeremy Lumley</string>
+	<key>description</key>
+	<string>Open a Shopify Quick site from its subdomain</string>
+	<key>disabled</key>
+	<false/>
+	<key>name</key>
+	<string>Open Quick Site</string>
+	<key>objects</key>
+	<array>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>argumenttype</key>
+				<integer>0</integer>
+				<key>keyword</key>
+				<string>quick</string>
+				<key>subtext</key>
+				<string>https://{query}.quick.shopify.io</string>
+				<key>text</key>
+				<string>Open Quick Site</string>
+				<key>withspace</key>
+				<true/>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.input.keyword</string>
+			<key>uid</key>
+			<string>C510DCC0-D9A6-4945-B457-DF99B75FFDCA</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>type</key>
+				<integer>0</integer>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.utility.transform</string>
+			<key>uid</key>
+			<string>0852E7F4-E5DA-40FB-94F0-FF6B9B05C4DC</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+		<dict>
+			<key>config</key>
+			<dict>
+				<key>browser</key>
+				<string></string>
+				<key>skipqueryencode</key>
+				<false/>
+				<key>skipvarencode</key>
+				<false/>
+				<key>spaces</key>
+				<string></string>
+				<key>url</key>
+				<string>https://{query}.quick.shopify.io</string>
+			</dict>
+			<key>type</key>
+			<string>alfred.workflow.action.openurl</string>
+			<key>uid</key>
+			<string>14DEFA3F-C91A-49EE-8698-288F531B0458</string>
+			<key>version</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>readme</key>
+	<string>Type `quick`, a space and a Quick site's subdomain to open that site in the default browser.
+
+`quick jlumley-learning` opens https://jlumley-learning.quick.shopify.io</string>
+	<key>uidata</key>
+	<dict>
+		<key>0852E7F4-E5DA-40FB-94F0-FF6B9B05C4DC</key>
+		<dict>
+			<key>note</key>
+			<string>Trim Whitespace: a stray space around the subdomain would break the URL</string>
+			<key>xpos</key>
+			<real>270</real>
+			<key>ypos</key>
+			<real>50</real>
+		</dict>
+		<key>14DEFA3F-C91A-49EE-8698-288F531B0458</key>
+		<dict>
+			<key>xpos</key>
+			<real>490</real>
+			<key>ypos</key>
+			<real>50</real>
+		</dict>
+		<key>C510DCC0-D9A6-4945-B457-DF99B75FFDCA</key>
+		<dict>
+			<key>xpos</key>
+			<real>50</real>
+			<key>ypos</key>
+			<real>50</real>
+		</dict>
+	</dict>
+	<key>userconfigurationconfig</key>
+	<array/>
+	<key>variablesdontexport</key>
+	<array/>
+	<key>version</key>
+	<string>1.0.0</string>
+	<key>webaddress</key>
+	<string></string>
+</dict>
+</plist>
