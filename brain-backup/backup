@@ -11,20 +11,20 @@
 #   a .git folder can corrupt it) or symlinks (bin/t): the bundle has both.
 # - RESTORE.txt: how to get the bank back.
 #
-# On any failure it leaves a shepherd note, "brain backup failed: <reason>", and exits 1.
-# To test that: BRAIN_BACKUP_DRIVE replaces My Drive, BRAIN_BACKUP_NOTE_PREFIX goes in
-# front of the note.
+# On any failure it shows a macOS notification, "brain backup failed" and the reason, and
+# exits 1. To test that: BRAIN_BACKUP_DRIVE replaces My Drive, BRAIN_BACKUP_NOTE_PREFIX goes
+# in front of the notification's title.
 
 # launchd's PATH, set here too so that a run by hand behaves like the nightly one.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 bank=$HOME/.brain/memory-bank/personal
-shepherd=$HOME/.local/bin/shepherd
 here=$(cd "$(dirname "$0")" && pwd)
 
 fail() {
   echo "$(date '+%F %T') brain backup failed: $1" >&2
-  "$shepherd" note "${BRAIN_BACKUP_NOTE_PREFIX:-}brain backup failed: $1" ||
-    echo "$(date '+%F %T') shepherd note failed too" >&2
+  osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' \
+    -e 'end run' "$1" "${BRAIN_BACKUP_NOTE_PREFIX:-}brain backup failed" >/dev/null ||
+    echo "$(date '+%F %T') the notification failed too" >&2
   exit 1
 }
 

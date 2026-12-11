@@ -149,7 +149,7 @@ My brain bank (`~/.brain/memory-bank/personal`) is a git repo with no remote, so
 launchd runs it at 03:00, or when the Mac next wakes if it was asleep
 (`brain-backup/com.jlumley.brain-backup.plist`). `brain-backup/install` sets it up only
 where the bank exists. Each run adds a line to `~/Library/Logs/brain-backup.log`; a failed
-run (Drive not mounted, the bundle or the copy failing) also leaves a shepherd note. To
+run (Drive not mounted, the bundle or the copy failing) also shows a macOS notification. To
 back up now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
 
 ## dots

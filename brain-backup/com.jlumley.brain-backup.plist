@@ -27,7 +27,7 @@
     <key>Minute</key>
     <integer>0</integer>
   </dict>
-  <!-- A line per run. A failed run also leaves a shepherd note. -->
+  <!-- A line per run. A failed run also shows a notification. -->
   <key>StandardOutPath</key>
   <string>@HOME@/Library/Logs/brain-backup.log</string>
   <key>StandardErrorPath</key>
