@@ -26,7 +26,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
-| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
+| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only on the Mac that has the brain bank, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for its repo |
 | `shepherd` | nothing: shepherd is retired, its code kept (see [shepherd](#shepherd-retired)) |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |

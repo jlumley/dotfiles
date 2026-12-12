@@ -18,5 +18,12 @@ link() {
 link omp/config.yml "$HOME/.omp/agent/config.yml"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
 link omp/vibe-on-start.ts "$HOME/.omp/agent/extensions/vibe-on-start.ts"
-link omp/hire.ts "$HOME/.omp/agent/extensions/hire.ts"
+# /hire works in the brain bank, so like brain-backup it is only on the Mac that has one.
+# Elsewhere it drops the link an earlier install made there; a real file is left alone.
+hire=$HOME/.omp/agent/extensions/hire.ts
+if [ -d "$HOME/.brain/memory-bank/personal" ]; then
+  link omp/hire.ts "$hire"
+elif [ -L "$hire" ]; then
+  rm "$hire"
+fi
 link omp/everforest-kitty.json "$HOME/.omp/agent/themes/everforest-kitty.json"
