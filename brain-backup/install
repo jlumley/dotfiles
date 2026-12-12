@@ -1,8 +1,10 @@
 #!/bin/bash
 # Install the nightly brain bank backup (brain-backup/backup) as a LaunchAgent. Run from the
-# repo root, as ../install does. Only on a Mac that has the bank: not on the personal Mac.
+# repo root, as ../install does. Only on the work Mac, which has both the bank and the Shopify
+# Google Drive it backs up to: the personal Mac's bank has a GitHub remote instead.
 
-[ "$(uname -s)" = Darwin ] && [ -d "$HOME/.brain/memory-bank/personal" ] || exit 0
+drives=("$HOME"/Library/CloudStorage/GoogleDrive-*@shopify.com)
+[ "$(uname -s)" = Darwin ] && [ -d "$HOME/.brain/memory-bank/personal" ] && [ -d "${drives[0]}" ] || exit 0
 
 agent=com.jlumley.brain-backup
 plist=$HOME/Library/LaunchAgents/$agent.plist

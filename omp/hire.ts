@@ -3,8 +3,8 @@
 // It lists the active ones, first those this repo already has notes in or whose README names it,
 // plus "New org"; names the session "<org> · <repo>" for herdr's sidebar; makes the manager's
 // notes file and the org's watercooler (the shared log where its managers gossip); then sends the
-// brief. The rules live in lead-rules.md. Notes files keep the lead-notes-*.md name that the bank
-// routine reads.
+// brief. The rules live in lead-rules.md, which only the work Mac's bank has; elsewhere the brief
+// leaves that step out. Notes files keep the lead-notes-*.md name that the bank routine reads.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -62,11 +62,16 @@ export default function (pi) {
       const dir = join(projects, org);
       // Typing the name of a folder that exists joins it, active or not.
       const created = !existsSync(dir);
-      if (created) {
+      if (created && Bun.which("brain")) {
         const made = Bun.spawnSync(["brain", "project", "create", "personal", "generic", org]);
         if (made.exitCode !== 0) {
           return ctx.ui.notify(`brain project create failed: ${made.stderr.toString().trim()}`, "error");
         }
+      } else if (created) {
+        // The brain CLI is Shopify tooling, on the work Mac only. The personal Mac's bank is plain
+        // git, so the folder starts as a README the new manager fills in.
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "README.md"), `# ${org}\n`);
       }
 
       const local = join(dir, "local");
@@ -74,6 +79,7 @@ export default function (pi) {
       const notes = join(local, `lead-notes-${repo}.md`);
       const watercooler = join(local, "watercooler.md");
       const notesExisted = existsSync(notes);
+      const hasRules = existsSync(rules);
       if (!notesExisted) {
         writeFileSync(
           notes,
@@ -83,7 +89,7 @@ export default function (pi) {
             `Hired ${new Date().toLocaleDateString("en-CA")} with /hire. Working notes, not a document: short and current. Read this first after a restart.`,
             "",
             `- Repo: ${top}`,
-            `- Rules: ${rules}`,
+            ...(hasRules ? [`- Rules: ${rules}`] : []),
             `- Watercooler: ${watercooler}`,
             "",
             "## Working on",
@@ -112,6 +118,12 @@ export default function (pi) {
       const peers = readdirSync(local)
         .filter(file => /^lead-notes-.+\.md$/.test(file) && file !== basename(notes))
         .map(file => join(local, file));
+      const reading = [
+        ...(hasRules ? [`${rules}: how Jeremy wants you to work, including "Middle managers and the watercooler".`] : []),
+        `Your notes file, ${notes}${notesExisted ? "" : " (new: fill it in as you go)"}. Keep it current after every task, and read it first after a restart.`,
+        `The org's README: ${join(dir, "README.md")}.`,
+        `The watercooler, ${watercooler}, and the other middle managers' notes: ${peers.join(", ") || "none yet"}.`,
+      ];
 
       await pi.setSessionName(`${org} · ${repo}`);
       await pi.sendUserMessage(
@@ -119,10 +131,7 @@ export default function (pi) {
           `You've been hired as the middle manager for ${repo} in org ${org}: one long-lived agent per repo in the org, each in its own herdr tab. Jeremy talks to you directly here.`,
           "",
           "Read these now:",
-          `1. ${rules}: how Jeremy wants you to work, including "Middle managers and the watercooler".`,
-          `2. Your notes file, ${notes}${notesExisted ? "" : " (new: fill it in as you go)"}. Keep it current after every task, and read it first after a restart.`,
-          `3. The org's README: ${join(dir, "README.md")}.`,
-          `4. The watercooler, ${watercooler}, and the other middle managers' notes: ${peers.join(", ") || "none yet"}.`,
+          ...reading.map((step, i) => `${i + 1}. ${step}`),
           ...(created
             ? [
                 "",

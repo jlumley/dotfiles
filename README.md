@@ -26,14 +26,14 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
-| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only on the Mac that has the brain bank, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for its repo |
+| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only where a brain bank exists, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for its repo |
 | `shepherd` | nothing: shepherd is retired, its code kept (see [shepherd](#shepherd-retired)) |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
-| `brain-backup` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to my Shopify Google Drive every night (see [brain backup](#brain-backup)) |
-| `brain-routine` | only on the Mac that has the brain bank: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that has omp write the bank's daily note every morning, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
+| `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
+| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that has omp write the bank's daily note every morning, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -71,8 +71,8 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   `bin/herdr-todos` every 10s from a tab bar command entry; it reads `t json` and reports
   each line as tokens on workspace 1, which
   `[ui.sidebar.spaces]` renders. `prefix+t` opens `t` in a popup and refreshes on close.
-  `t` keeps its files in `$T_DIR`, else `~/.brain/memory-bank/personal/tasks` when the
-  brain bank exists (this laptop), else `~/.local/share/t`, and creates them on first use,
+  `t` keeps its files in `$T_DIR`, else `~/.brain/memory-bank/personal/tasks` when that
+  folder exists (the work laptop), else `~/.local/share/t`, and creates them on first use,
   so the panel and `prefix+t` work on any machine after `./install`. The to-do data itself
   stays on each machine; it is not in this repo.
 - **Now playing in herdr's sidebar.** Above the to-dos, 4 rows show what the Spotify
@@ -110,9 +110,14 @@ My brain bank (`~/.brain/memory-bank/personal`) is a git repo with no remote, so
 
 launchd runs it at 03:00, or when the Mac next wakes if it was asleep
 (`brain-backup/com.jlumley.brain-backup.plist`). `brain-backup/install` sets it up only
-where the bank exists. Each run adds a line to `~/Library/Logs/brain-backup.log`; a failed
-run (Drive not mounted, the bundle or the copy failing) also shows a macOS notification. To
-back up now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
+where both the bank and the Shopify Google Drive exist. Each run adds a line to
+`~/Library/Logs/brain-backup.log`; a failed run (Drive not mounted, the bundle or the copy
+failing) also shows a macOS notification. To back up now:
+`launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
+
+The personal Mac has a separate bank at the same path: plain git, without the `brain` CLI,
+backed up by its private GitHub remote, `jlumley/brain-bank`, when it is pushed. `/hire`
+makes its project folders itself there; brain-backup and brain-routine do not run there.
 
 ## brain routine
 
