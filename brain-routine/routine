@@ -1,17 +1,19 @@
 #!/bin/bash
-# The brain bank's notes routine: a daily note for each weekday, and on Fridays the weekly
-# note too. omp writes them, following the bank's own procedure
+# The brain bank's notes routine: a daily note for each weekday, the weekly note on Fridays,
+# and on a month's last weekday the monthly note (the quarterly note too when that month ends
+# a quarter). omp writes them, following the bank's own procedure
 # (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
 # launchd runs this every hour, on the hour (com.jlumley.brain-routine.plist).
 #
-# - A day is done when its daily note, and on a Friday its weekly note, were committed
-#   after the day was over; until then a note is a draft, because more of the day may
-#   need writing down. So no run writes up today: the first run after midnight does.
-#   Each run takes the oldest weekday among the 6 days before today that is not done: it
-#   writes what is missing, finishes what an earlier run left uncommitted (stopped, out of
-#   time, or unable to sign) and adds the rest of the day to a draft (a note written on
-#   request during its day). On a Friday it also writes the week's weekly note as a draft,
-#   and the first run after Friday finishes it. Done days are skipped, so running it again
+# - A day is done when its notes (its daily note, and the weekly, monthly or quarterly note
+#   it ends) were committed after the day was over; until then a note is a draft, because
+#   more of the day may need writing down. So no run writes up today: the first run after
+#   midnight does. Each run takes the oldest weekday among the 6 days before today that is
+#   not done and asks omp only for its notes that are not done: it writes what is missing,
+#   finishes what an earlier run left uncommitted (stopped, out of time, or unable to sign)
+#   and adds the rest of the day to a draft (a note written on request during its day). On
+#   a Friday it also writes the week's weekly note as a draft, and the first run after
+#   Friday finishes it. Done days are skipped, so running it again
 #   changes nothing, and a run with nothing to do ends at once, without a log line. A day
 #   one run missed comes from a later one, such as Friday's after a weekend with the Mac
 #   shut; one older than 6 days is left alone.
@@ -58,9 +60,9 @@ cd "$bank" || fail "no bank at $bank"
 [ -f "$procedure" ] || fail "no procedure at $procedure"
 
 # committed: the note is there and git has no changes to it. finished: also its last commit
-# came after the day it covers (for the weekly note, its Friday) was over. A committed note
-# that is not finished is a draft. A day is done when its daily note is finished, and on a
-# Friday its weekly note too; only done days are skipped.
+# came after the day it covers (for the weekly, monthly or quarterly note, the day it is
+# named for) was over. A committed note that is not finished is a draft. A day is done when
+# all its notes are finished; only done days are skipped.
 committed() { [ -e "$1" ] && [ -z "$(git status --porcelain -- "$1")" ]; }
 finished() {
   local day=${1##*/}
@@ -72,19 +74,35 @@ if [ -n "$BRAIN_ROUTINE_DATE" ]; then
 else # the weekdays among the 6 days before today, oldest first
   days=$(for i in 6 5 4 3 2 1; do date -v-${i}d '+%u %F'; done | awk '$1 < 6 { print $2 }')
 fi
-notes=() ask=
+# A weekday's notes: its daily note; on a Friday the weekly note; on the month's last weekday
+# (the next weekday is in the next month) the monthly note, and in March, June, September and
+# December the quarterly note too. omp is asked only for the ones that are not finished.
+notes=() asks=()
 for day in $days; do
-  daily=history/daily/${day%-*}/$day-dailyNote.md
-  weekly=history/daily/${day%-*}/$day-weeklyNote.md
-  if [ "$(date -j -f %F "$day" +%u)" = 5 ]; then
-    finished "$daily" && finished "$weekly" && continue
-    notes=("$daily" "$weekly") ask="the daily note for $day, then the weekly note for the week ending $day"
-  else
-    finished "$daily" && continue
-    notes=("$daily") ask="the daily note for $day"
+  dir=history/daily/${day%-*}
+  dow=$(date -j -f %F "$day" +%u)
+  want=("$dir/$day-dailyNote.md")
+  what=("the daily note for $day")
+  if [ "$dow" = 5 ]; then
+    want+=("$dir/$day-weeklyNote.md")
+    what+=("the weekly note for the week ending $day")
   fi
-  break
+  if [ "$dow" -le 5 ] && [ "$(date -j -v+$((dow == 5 ? 3 : 1))d -f %F "$day" +%m)" != "${day:5:2}" ]; then
+    want+=("$dir/$day-monthlyNote.md")
+    what+=("the monthly note for the month ending $day")
+    case ${day:5:2} in 03 | 06 | 09 | 12)
+      want+=("$dir/$day-quarterlyNote.md")
+      what+=("the quarterly note for the quarter ending $day")
+      ;;
+    esac
+  fi
+  for i in "${!want[@]}"; do
+    finished "${want[$i]}" || { notes+=("${want[$i]}"); asks+=("${what[$i]}"); }
+  done
+  [ ${#notes[@]} = 0 ] || break
 done
+ask=
+for a in "${asks[@]}"; do ask="${ask:+$ask, then }$a"; done
 this_week=history/daily/${today%-*}/$today-weeklyNote.md # a draft until today is over
 if [ "$(date +%u)" = 5 ] && ! committed "$this_week"; then
   notes+=("$this_week")

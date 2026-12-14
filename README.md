@@ -33,7 +33,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
-| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, and the week on Fridays (see [brain routine](#brain-routine)) |
+| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, the week on Fridays, and the month and quarter on their last weekday (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -121,28 +121,31 @@ makes its project folders itself there; brain-backup and brain-routine do not ru
 
 ## brain routine
 
-Every hour omp brings the brain bank's daily notes up to date, with nobody at the terminal:
+Every hour omp brings the brain bank's notes up to date, with nobody at the terminal:
 `brain-routine/routine` runs `omp -p` in the bank on the general model role (Sonnet, from
 `~/.omp/agent/config.local.yml`), pointed at the bank's own procedure,
 `skills/bank-routine/SKILL.md`. The procedure says what goes in the daily note
-(`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly note and `core/impactLog.md`,
-and has omp make one signed local commit.
+(`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly, monthly and quarterly notes and
+`core/impactLog.md`, and has omp make one signed local commit.
 
 - **When.** launchd runs it every hour, on the hour, or when the Mac next wakes if it was
   asleep (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake:
   a sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so omp
   starts only when the Mac is fully awake, and a run in a dark wake leaves the note to a
   later one.
-- **Which notes.** A day is done when its daily note, and on a Friday its weekly note, were
-  committed after the day was over; until then a note is a draft, because more of the day
-  may need writing down. So no run writes up today: the first run after midnight does. Each
-  run takes the oldest weekday among the 6 days before today that is not done: it writes
-  what is missing, finishes what an earlier run left uncommitted (stopped, out of time, or
-  unable to sign) and adds the rest of the day to a draft (a note written on request during
-  its day). On a Friday it also writes the week's weekly note as a draft, and the first run
-  after Friday finishes it. Done days are skipped, so running it again changes nothing, and
-  a run with nothing to do ends at once. A day one run missed comes from a later one
-  (Friday's after a weekend with the Mac shut); one older than 6 days is left alone.
+- **Which notes.** A weekday gets a daily note; a Friday also gets the weekly note, a
+  month's last weekday the monthly note, and the last weekday of March, June, September and
+  December the quarterly note too. A day is done when its notes were committed after the
+  day was over; until then a note is a draft, because more of the day may need writing
+  down. So no run writes up today: the first run after midnight does. Each run takes the
+  oldest weekday among the 6 days before today that is not done and asks omp only for its
+  notes that are not done: it writes what is missing, finishes what an earlier run left
+  uncommitted (stopped, out of time, or unable to sign) and adds the rest of the day to a
+  draft (a note written on request during its day). On a Friday it also writes the week's
+  weekly note as a draft, and the first run after Friday finishes it. Done days are
+  skipped, so running it again changes nothing, and a run with nothing to do ends at once.
+  A day one run missed comes from a later one (Friday's after a weekend with the Mac
+  shut); one older than 6 days is left alone.
 - **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
   lid closed (display off). On battery macOS sleeps anyway; if that run doesn't finish, a
   later one finishes the day.
