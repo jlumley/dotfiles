@@ -30,7 +30,6 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `shepherd` | nothing: shepherd is retired, its code kept (see [shepherd](#shepherd-retired)) |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
-| `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
 | `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, the week on Fridays, and the month and quarter on their last weekday (see [brain routine](#brain-routine)) |
