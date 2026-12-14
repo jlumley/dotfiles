@@ -13,6 +13,8 @@
 #   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
 # - Unless every note is there and committed, signed, a macOS notification says what is
 #   wrong. Each run's lines and omp's last answer go to ~/Library/Logs/brain-routine.log.
+# - Weekends get no daily note unless there was a page or incident: a run for a Saturday
+#   or Sunday writes nothing, and that day's note is asked for with BRAIN_ROUTINE_DATE.
 #
 # BRAIN_ROUTINE_DATE=YYYY-MM-DD writes that day's note instead of yesterday's.
 
@@ -39,6 +41,10 @@ cd "$bank" || fail "no bank at $bank"
 [ -f "$procedure" ] || fail "no procedure at $procedure"
 
 date=${BRAIN_ROUTINE_DATE:-$(date -v-1d +%F)}
+if [ -z "$BRAIN_ROUTINE_DATE" ] && [ "$(date -j -f %F "$date" +%u)" -gt 5 ]; then
+  log "nothing to write: $date is a weekend day (a note only after a page or incident)"
+  exit 0
+fi
 today=$(date +%F)
 daily=history/daily/${date%-*}/$date-dailyNote.md
 weekly=history/daily/${today%-*}/$today-weeklyNote.md
