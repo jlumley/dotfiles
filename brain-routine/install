@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the brain bank's morning routine (brain-routine/routine) as a LaunchAgent. Run
+# Install the brain bank's notes routine (brain-routine/routine) as a LaunchAgent. Run
 # from the repo root, as ../install does. Only where the bank has the routine's procedure,
 # skills/bank-routine/SKILL.md: the work Mac's bank has it, the personal Mac's does not.
 

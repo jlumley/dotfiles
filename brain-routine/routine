@@ -1,29 +1,32 @@
 #!/bin/bash
-# The brain bank's morning routine: the daily note on the day before, and on Fridays the
-# weekly note too. omp writes them, following the bank's own procedure
+# The brain bank's notes routine: a daily note for each weekday, and on Fridays the weekly
+# note too. omp writes them, following the bank's own procedure
 # (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
-# launchd runs this at 08:00 (com.jlumley.brain-routine.plist), or at the next wake when the
-# Mac slept through 08:00.
+# launchd runs this every hour, on the hour (com.jlumley.brain-routine.plist).
 #
-# - A note is written once: one already in history/daily/ is left alone, and omp doesn't
-#   start when every note is there. So a run on wake and the 08:00 run of the same
-#   morning write it once.
+# - Each run looks at the weekdays among the 6 days before today and writes the daily note
+#   of the oldest one without a note, and on Fridays the weekly note if it is missing. A
+#   note already in history/daily/ is never written again, and a run with nothing to write
+#   ends at once, without a log line. So a note one run missed (the Mac was off or asleep,
+#   or omp failed) comes from a later run, such as Friday's after a weekend with the Mac
+#   shut; one missing for over 6 days is left alone.
 # - omp runs without a terminal (omp -p) on the general model role (Sonnet, set in
 #   ~/.omp/agent/config.local.yml). It stops after 45 minutes, and is killed 5 later.
-# - omp starts only while the Mac is fully awake. launchd often starts the run in a dark
-#   wake, when a sleeping Mac wakes for a few seconds every 15 minutes: too short for omp,
-#   whose 45 minutes keep counting while the Mac sleeps. Such a run waits for a full wake
-#   (graphics on, per `pmset -g systemstate`).
+# - omp starts only while the Mac is fully awake (graphics on, per `pmset -g systemstate`).
+#   launchd often runs the job in a dark wake, when a sleeping Mac wakes for a few seconds
+#   every 15 minutes: too short for omp, so that run logs one line and leaves the note to a
+#   later run.
 # - While omp runs, `caffeinate -s` keeps a Mac on power running with the lid closed (in a
-#   dark wake, display off). On battery macOS sleeps anyway, and the 45 minutes keep counting.
+#   dark wake, display off). On battery macOS sleeps anyway; if that run doesn't finish, a
+#   later one writes the note.
 # - Commits are signed through 1Password, which waits while it is locked: omp is told to
 #   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
 # - Unless every note is there and committed, signed, a macOS notification says what is
 #   wrong. Each run's lines and omp's last answer go to ~/Library/Logs/brain-routine.log.
-# - Weekends get no daily note unless there was a page or incident: a run for a Saturday
-#   or Sunday writes nothing, and that day's note is asked for with BRAIN_ROUTINE_DATE.
+# - Weekends get no daily note unless there was a page or incident: weekend days are
+#   skipped, and such a day's note is asked for with BRAIN_ROUTINE_DATE.
 #
-# BRAIN_ROUTINE_DATE=YYYY-MM-DD writes that day's note instead of yesterday's.
+# BRAIN_ROUTINE_DATE=YYYY-MM-DD writes that day's note, if it is missing, instead.
 
 bank=$HOME/.brain/memory-bank/personal
 procedure=$bank/skills/bank-routine/SKILL.md
@@ -47,25 +50,27 @@ export PI_CONFIG_FILES=$HOME/.omp/agent/config.local.yml
 cd "$bank" || fail "no bank at $bank"
 [ -f "$procedure" ] || fail "no procedure at $procedure"
 
-date=${BRAIN_ROUTINE_DATE:-$(date -v-1d +%F)}
-if [ -z "$BRAIN_ROUTINE_DATE" ] && [ "$(date -j -f %F "$date" +%u)" -gt 5 ]; then
-  log "nothing to write: $date is a weekend day (a note only after a page or incident)"
-  exit 0
-fi
 today=$(date +%F)
-daily=history/daily/${date%-*}/$date-dailyNote.md
-weekly=history/daily/${today%-*}/$today-weeklyNote.md
+if [ -n "$BRAIN_ROUTINE_DATE" ]; then
+  days=$BRAIN_ROUTINE_DATE
+else # the weekdays among the 6 days before today, oldest first
+  days=$(for i in 6 5 4 3 2 1; do date -v-${i}d '+%u %F'; done | awk '$1 < 6 { print $2 }')
+fi
 notes=() ask=
-[ -e "$daily" ] || { notes+=("$daily"); ask="the daily note for $date"; }
+for day in $days; do
+  daily=history/daily/${day%-*}/$day-dailyNote.md
+  [ -e "$daily" ] || { notes+=("$daily"); ask="the daily note for $day"; break; }
+done
+weekly=history/daily/${today%-*}/$today-weeklyNote.md
 if [ "$(date +%u)" = 5 ] && [ ! -e "$weekly" ]; then
   notes+=("$weekly")
   ask="${ask:+$ask, then }the weekly note for the week ending today, $today"
 fi
-[ ${#notes[@]} = 0 ] && { log "nothing to write: the notes for $date are there"; exit 0; }
+[ ${#notes[@]} = 0 ] && exit 0
 
 if ! pmset -g systemstate | grep -q Graphics; then
-  log "waiting: the Mac is asleep, and omp starts at its next full wake"
-  until pmset -g systemstate | grep -q Graphics; do sleep 60; done
+  log "not now: the Mac is asleep, and a later run writes ${notes[*]}"
+  exit 0
 fi
 log "writing ${notes[*]}"
 start=$(git rev-parse HEAD)

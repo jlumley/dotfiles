@@ -33,7 +33,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
-| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that has omp write the bank's daily note every morning, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
+| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write any missing daily note, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -121,27 +121,33 @@ makes its project folders itself there; brain-backup and brain-routine do not ru
 
 ## brain routine
 
-Every morning omp writes up the day before in the brain bank, with nobody at the terminal:
+Every hour omp writes any daily note the brain bank is missing, with nobody at the terminal:
 `brain-routine/routine` runs `omp -p` in the bank on the general model role (Sonnet, from
 `~/.omp/agent/config.local.yml`), pointed at the bank's own procedure,
 `skills/bank-routine/SKILL.md`. The procedure says what goes in the daily note
 (`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly note and `core/impactLog.md`,
 and has omp make one signed local commit.
 
-- **When.** launchd runs it at 08:00, or when the Mac next wakes if it was asleep
-  (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake: a
-  sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so the routine
-  waits for a full wake before starting it. On Fridays it asks for the weekly note too. A
-  note that is already there is never written again, and when every note is there omp
-  doesn't start, so each note is written once.
+- **When.** launchd runs it every hour, on the hour, or when the Mac next wakes if it was
+  asleep (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake:
+  a sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so omp
+  starts only when the Mac is fully awake, and a run in a dark wake leaves the note to a
+  later one.
+- **Which notes.** Each run looks at the weekdays among the 6 days before today and writes
+  the daily note of the oldest one without a note, and on Fridays the weekly note too. A
+  note already there is never written again, and a run with nothing to write ends at once.
+  So a note one run missed comes from a later one (Friday's after a weekend with the Mac
+  shut); one missing for over 6 days is left alone.
 - **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
-  lid closed (display off). On battery macOS sleeps anyway, and the 45 minutes keep counting.
+  lid closed (display off). On battery macOS sleeps anyway; if that run doesn't finish, a
+  later one writes the note.
 - **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
   1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
   one retry, then leave the note uncommitted, never unsigned.
-- **Failures.** Each run adds a few lines and omp's last answer to
-  `~/Library/Logs/brain-routine.log`. A run where omp fails, a note is missing or
-  uncommitted, or a commit is unsigned also shows a macOS notification.
+- **Failures.** A run that starts omp adds a few lines and omp's last answer to
+  `~/Library/Logs/brain-routine.log`, and one in a dark wake adds a line. A run where omp
+  fails, a note is missing or uncommitted, or a commit is unsigned also shows a macOS
+  notification; something that stays broken shows one every hour the Mac is awake.
 - To run it now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine`. For
   another day's note: `BRAIN_ROUTINE_DATE=2026-12-08 bash brain-routine/routine`.
 

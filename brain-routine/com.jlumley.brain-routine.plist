@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  The brain bank's morning routine, run by launchd: brain-routine/routine says what it does.
+  The brain bank's notes routine, run by launchd: brain-routine/routine says what it does.
   brain-routine/install copies this into ~/Library/LaunchAgents on the Mac that has the
   bank, with @DOTFILES@ (this checkout) and @HOME@ filled in, because launchd expands
   neither ~ nor $HOME.
 
-  It runs at 08:00. If the Mac is asleep then, launchd runs it when the Mac wakes (several
-  missed mornings make one run). A morning the Mac spends shut down or logged out is
-  skipped.
+  It runs every hour, on the hour. If the Mac is asleep then, launchd runs it when the Mac
+  wakes (several missed hours make one run). Hours the Mac spends shut down or logged out
+  are skipped, and a later run writes the notes they missed.
 
   To run it now: launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine
 -->
@@ -23,8 +23,6 @@
   </array>
   <key>StartCalendarInterval</key>
   <dict>
-    <key>Hour</key>
-    <integer>8</integer>
     <key>Minute</key>
     <integer>0</integer>
   </dict>
