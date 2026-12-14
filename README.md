@@ -33,7 +33,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
-| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write any daily note that is missing or uncommitted, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
+| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, and the week on Fridays (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -133,13 +133,16 @@ and has omp make one signed local commit.
   a sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so omp
   starts only when the Mac is fully awake, and a run in a dark wake leaves the note to a
   later one.
-- **Which notes.** A day is done when its daily note, and on a Friday its weekly note, are
-  there and committed. Each run takes the oldest weekday among the 6 days before today
-  that is not done, and on Fridays the week's weekly note: it writes what is missing and
-  has omp finish what an earlier run left uncommitted (stopped, out of time, or unable to
-  sign). Done days are skipped, so running it again changes nothing, and a run with nothing
-  to do ends at once. A day one run missed comes from a later one (Friday's after a weekend
-  with the Mac shut); one older than 6 days is left alone.
+- **Which notes.** A day is done when its daily note, and on a Friday its weekly note, were
+  committed after the day was over; until then a note is a draft, because more of the day
+  may need writing down. So no run writes up today: the first run after midnight does. Each
+  run takes the oldest weekday among the 6 days before today that is not done: it writes
+  what is missing, finishes what an earlier run left uncommitted (stopped, out of time, or
+  unable to sign) and adds the rest of the day to a draft (a note written on request during
+  its day). On a Friday it also writes the week's weekly note as a draft, and the first run
+  after Friday finishes it. Done days are skipped, so running it again changes nothing, and
+  a run with nothing to do ends at once. A day one run missed comes from a later one
+  (Friday's after a weekend with the Mac shut); one older than 6 days is left alone.
 - **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
   lid closed (display off). On battery macOS sleeps anyway; if that run doesn't finish, a
   later one finishes the day.
@@ -148,8 +151,9 @@ and has omp make one signed local commit.
   one retry, then leave the note uncommitted, never unsigned.
 - **Failures.** A run that starts omp adds a few lines and omp's last answer to
   `~/Library/Logs/brain-routine.log`, and one in a dark wake adds a line. A run where omp
-  fails, a note is missing or uncommitted, or a commit is unsigned also shows a macOS
-  notification; something that stays broken shows one every hour the Mac is awake.
+  fails, a note is missing, uncommitted or (for a day that is over) still a draft, or a
+  commit is unsigned also shows a macOS notification; something that stays broken shows one
+  every hour the Mac is awake.
 - To run it now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine`. For
   another day's note: `BRAIN_ROUTINE_DATE=2026-12-08 bash brain-routine/routine`.
 
