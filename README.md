@@ -129,9 +129,11 @@ Every morning omp writes up the day before in the brain bank, with nobody at the
 and has omp make one signed local commit.
 
 - **When.** launchd runs it at 08:00, or when the Mac next wakes if it was asleep
-  (`brain-routine/com.jlumley.brain-routine.plist`). On Fridays it asks for the weekly
-  note too. A note that is already there is never written again, and when every note is
-  there omp doesn't start, so each note is written once.
+  (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake: a
+  sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so the routine
+  waits for a full wake before starting it. On Fridays it asks for the weekly note too. A
+  note that is already there is never written again, and when every note is there omp
+  doesn't start, so each note is written once.
 - **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
   1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
   one retry, then leave the note uncommitted, never unsigned.

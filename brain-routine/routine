@@ -2,13 +2,18 @@
 # The brain bank's morning routine: the daily note on the day before, and on Fridays the
 # weekly note too. omp writes them, following the bank's own procedure
 # (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
-# launchd runs this at 08:00 (com.jlumley.brain-routine.plist).
+# launchd runs this at 08:00 (com.jlumley.brain-routine.plist), or at the next wake when the
+# Mac slept through 08:00.
 #
 # - A note is written once: one already in history/daily/ is left alone, and omp doesn't
 #   start when every note is there. So a run on wake and the 08:00 run of the same
 #   morning write it once.
 # - omp runs without a terminal (omp -p) on the general model role (Sonnet, set in
 #   ~/.omp/agent/config.local.yml). It stops after 45 minutes, and is killed 5 later.
+# - omp starts only while the Mac is fully awake. launchd often starts the run in a dark
+#   wake, when a sleeping Mac wakes for a few seconds every 15 minutes: too short for omp,
+#   whose 45 minutes keep counting while the Mac sleeps. Such a run waits for a full wake
+#   (graphics on, per `pmset -g systemstate`).
 # - Commits are signed through 1Password, which waits while it is locked: omp is told to
 #   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
 # - Unless every note is there and committed, signed, a macOS notification says what is
@@ -56,6 +61,10 @@ if [ "$(date +%u)" = 5 ] && [ ! -e "$weekly" ]; then
 fi
 [ ${#notes[@]} = 0 ] && { log "nothing to write: the notes for $date are there"; exit 0; }
 
+if ! pmset -g systemstate | grep -q Graphics; then
+  log "waiting: the Mac is asleep, and omp starts at its next full wake"
+  until pmset -g systemstate | grep -q Graphics; do sleep 60; done
+fi
 log "writing ${notes[*]}"
 start=$(git rev-parse HEAD)
 timeout -k 1m 50m omp -p --model @general --max-time 45m \
