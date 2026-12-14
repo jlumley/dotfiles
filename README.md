@@ -134,6 +134,8 @@ and has omp make one signed local commit.
   waits for a full wake before starting it. On Fridays it asks for the weekly note too. A
   note that is already there is never written again, and when every note is there omp
   doesn't start, so each note is written once.
+- **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
+  lid closed (display off). On battery macOS sleeps anyway, and the 45 minutes keep counting.
 - **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
   1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
   one retry, then leave the note uncommitted, never unsigned.
