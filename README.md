@@ -33,7 +33,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `alfred` | the "Open Quick Site" workflow (macOS only; needs Alfred 6 with the Powerpack): `alfred/open-quick-site` linked into Alfred's `workflows/` folder, so typing `quick jlumley-learning` in Alfred opens `https://jlumley-learning.quick.shopify.io` in the default browser |
 | `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
-| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write any missing daily note, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
+| `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write any daily note that is missing or uncommitted, and the weekly note on Fridays (see [brain routine](#brain-routine)) |
 
 ### Not installed by `./install`
 
@@ -121,7 +121,7 @@ makes its project folders itself there; brain-backup and brain-routine do not ru
 
 ## brain routine
 
-Every hour omp writes any daily note the brain bank is missing, with nobody at the terminal:
+Every hour omp brings the brain bank's daily notes up to date, with nobody at the terminal:
 `brain-routine/routine` runs `omp -p` in the bank on the general model role (Sonnet, from
 `~/.omp/agent/config.local.yml`), pointed at the bank's own procedure,
 `skills/bank-routine/SKILL.md`. The procedure says what goes in the daily note
@@ -133,14 +133,16 @@ and has omp make one signed local commit.
   a sleeping Mac wakes for a few seconds every 15 minutes, too briefly for omp, so omp
   starts only when the Mac is fully awake, and a run in a dark wake leaves the note to a
   later one.
-- **Which notes.** Each run looks at the weekdays among the 6 days before today and writes
-  the daily note of the oldest one without a note, and on Fridays the weekly note too. A
-  note already there is never written again, and a run with nothing to write ends at once.
-  So a note one run missed comes from a later one (Friday's after a weekend with the Mac
-  shut); one missing for over 6 days is left alone.
+- **Which notes.** A day is done when its daily note, and on a Friday its weekly note, are
+  there and committed. Each run takes the oldest weekday among the 6 days before today
+  that is not done, and on Fridays the week's weekly note: it writes what is missing and
+  has omp finish what an earlier run left uncommitted (stopped, out of time, or unable to
+  sign). Done days are skipped, so running it again changes nothing, and a run with nothing
+  to do ends at once. A day one run missed comes from a later one (Friday's after a weekend
+  with the Mac shut); one older than 6 days is left alone.
 - **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
   lid closed (display off). On battery macOS sleeps anyway; if that run doesn't finish, a
-  later one writes the note.
+  later one finishes the day.
 - **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
   1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
   one retry, then leave the note uncommitted, never unsigned.

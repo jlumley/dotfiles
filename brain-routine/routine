@@ -4,12 +4,13 @@
 # (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
 # launchd runs this every hour, on the hour (com.jlumley.brain-routine.plist).
 #
-# - Each run looks at the weekdays among the 6 days before today and writes the daily note
-#   of the oldest one without a note, and on Fridays the weekly note if it is missing. A
-#   note already in history/daily/ is never written again, and a run with nothing to write
-#   ends at once, without a log line. So a note one run missed (the Mac was off or asleep,
-#   or omp failed) comes from a later run, such as Friday's after a weekend with the Mac
-#   shut; one missing for over 6 days is left alone.
+# - A day is done when its daily note, and on a Friday its weekly note, are there and
+#   committed. Each run takes the oldest weekday among the 6 days before today that is not
+#   done, and on Fridays the week's weekly note: it writes what is missing and has omp
+#   finish what an earlier run left uncommitted (stopped, out of time, or unable to sign).
+#   Done days are skipped, so running it again changes nothing, and a run with nothing to
+#   do ends at once, without a log line. A day one run missed comes from a later one, such
+#   as Friday's after a weekend with the Mac shut; one older than 6 days is left alone.
 # - omp runs without a terminal (omp -p) on the general model role (Sonnet, set in
 #   ~/.omp/agent/config.local.yml). It stops after 45 minutes, and is killed 5 later.
 # - omp starts only while the Mac is fully awake (graphics on, per `pmset -g systemstate`).
@@ -18,7 +19,7 @@
 #   later run.
 # - While omp runs, `caffeinate -s` keeps a Mac on power running with the lid closed (in a
 #   dark wake, display off). On battery macOS sleeps anyway; if that run doesn't finish, a
-#   later one writes the note.
+#   later one finishes the day.
 # - Commits are signed through 1Password, which waits while it is locked: omp is told to
 #   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
 # - Unless every note is there and committed, signed, a macOS notification says what is
@@ -26,7 +27,7 @@
 # - Weekends get no daily note unless there was a page or incident: weekend days are
 #   skipped, and such a day's note is asked for with BRAIN_ROUTINE_DATE.
 #
-# BRAIN_ROUTINE_DATE=YYYY-MM-DD writes that day's note, if it is missing, instead.
+# BRAIN_ROUTINE_DATE=YYYY-MM-DD does that day instead, unless it is done.
 
 bank=$HOME/.brain/memory-bank/personal
 procedure=$bank/skills/bank-routine/SKILL.md
@@ -50,6 +51,9 @@ export PI_CONFIG_FILES=$HOME/.omp/agent/config.local.yml
 cd "$bank" || fail "no bank at $bank"
 [ -f "$procedure" ] || fail "no procedure at $procedure"
 
+# A note is done when it is there and committed; a day when its daily note is, and on a
+# Friday its weekly note too. Only done days are skipped.
+committed() { [ -e "$1" ] && [ -z "$(git status --porcelain -- "$1")" ]; }
 today=$(date +%F)
 if [ -n "$BRAIN_ROUTINE_DATE" ]; then
   days=$BRAIN_ROUTINE_DATE
@@ -59,10 +63,18 @@ fi
 notes=() ask=
 for day in $days; do
   daily=history/daily/${day%-*}/$day-dailyNote.md
-  [ -e "$daily" ] || { notes+=("$daily"); ask="the daily note for $day"; break; }
+  weekly=history/daily/${day%-*}/$day-weeklyNote.md
+  if [ "$(date -j -f %F "$day" +%u)" = 5 ]; then
+    committed "$daily" && committed "$weekly" && continue
+    notes=("$daily" "$weekly") ask="the daily note for $day, then the weekly note for the week ending $day"
+  else
+    committed "$daily" && continue
+    notes=("$daily") ask="the daily note for $day"
+  fi
+  break
 done
 weekly=history/daily/${today%-*}/$today-weeklyNote.md
-if [ "$(date +%u)" = 5 ] && [ ! -e "$weekly" ]; then
+if [ "$(date +%u)" = 5 ] && ! committed "$weekly"; then
   notes+=("$weekly")
   ask="${ask:+$ask, then }the weekly note for the week ending today, $today"
 fi
@@ -72,10 +84,15 @@ if ! pmset -g systemstate | grep -q Graphics; then
   log "not now: the Mac is asleep, and a later run writes ${notes[*]}"
   exit 0
 fi
+left=() # notes an earlier run wrote but did not commit
+for note in "${notes[@]}"; do [ -e "$note" ] && ! committed "$note" && left+=("$note"); done
+prompt="Follow the procedure in $procedure to write $ask."
+[ ${#left[@]} = 0 ] || prompt="$prompt An earlier run stopped before committing ${left[*]}: finish its work."
 log "writing ${notes[*]}"
+[ ${#left[@]} = 0 ] || log "finishing what an earlier run left uncommitted: ${left[*]}"
 start=$(git rev-parse HEAD)
 caffeinate -s timeout -k 1m 50m omp -p --model @general --max-time 45m \
-  "Follow the procedure in $procedure to write $ask. Give each commit attempt at most 2 minutes: signing waits while 1Password is locked."
+  "$prompt Give each commit attempt at most 2 minutes: signing waits while 1Password is locked."
 status=$?
 
 problems=()
@@ -83,7 +100,7 @@ problems=()
 for note in "${notes[@]}"; do
   if [ ! -e "$note" ]; then
     problems+=("no ${note##*/}")
-  elif [ -n "$(git status --porcelain -- "$note")" ]; then
+  elif ! committed "$note"; then
     problems+=("${note##*/} not committed")
   fi
 done
