@@ -16,6 +16,8 @@ link() {
 
 link omp/config.yml "$HOME/.omp/agent/config.yml"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
+# guard.ts asks before bash runs a destructive command (recursive rm, force push, hard reset).
+link omp/guard.ts "$HOME/.omp/agent/hooks/pre/guard.ts"
 # vibe-on-start.ts is gone; drop the link an earlier install made there. A real file is left alone.
 [ -L "$HOME/.omp/agent/extensions/vibe-on-start.ts" ] && rm "$HOME/.omp/agent/extensions/vibe-on-start.ts"
 # /hire works in the brain bank, so it is only where one exists: both Macs, not Linux.
