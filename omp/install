@@ -18,6 +18,8 @@ link omp/config.yml "$HOME/.omp/agent/config.yml"
 # AGENTS.md is my preferences for every session. It imports the untracked AGENTS.local.md
 # beside it for machine-only notes (Quick site details stay out of this public repo).
 link omp/AGENTS.md "$HOME/.omp/agent/AGENTS.md"
+# RULES.md holds the hard rules; unlike AGENTS.md, subagents get it too.
+link omp/RULES.md "$HOME/.omp/agent/RULES.md"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
 # guard.ts asks before bash runs a destructive command (recursive rm, force push, hard reset).
 link omp/guard.ts "$HOME/.omp/agent/hooks/pre/guard.ts"
