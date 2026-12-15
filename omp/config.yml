@@ -18,7 +18,7 @@ theme:
   light: light
 display:
   cacheMissMarker: true
-defaultThinkingLevel: xhigh
+defaultThinkingLevel: auto
 hideThinkingBlock: false
 steeringMode: one-at-a-time
 advisor:
