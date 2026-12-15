@@ -120,12 +120,16 @@ makes its project folders itself there; brain-backup and brain-routine do not ru
 
 ## brain routine
 
-Every hour omp brings the brain bank's notes up to date, with nobody at the terminal:
-`brain-routine/routine` runs `omp -p` in the bank on the general model role (Sonnet, from
-`~/.omp/agent/config.local.yml`), pointed at the bank's own procedure,
-`skills/bank-routine/SKILL.md`. The procedure says what goes in the daily note
+Every hour the brain bank's notes are brought up to date, with nobody at the terminal.
+`brain-routine/routine` takes three steps: the bank's `skills/bank-routine/fetch` gathers
+the day's evidence into one file (git, `gh`, `quick curl`, and meetings, mail and Slack
+through the Tool Gateway); `omp -p`, on the general model role (Sonnet, from
+`~/.omp/agent/config.local.yml`) with medium thinking, read, write and edit as its only
+built-in tools and no MCP servers, writes the notes from that file following the bank's
+`skills/bank-routine/SKILL.md`; then the routine commits them, signed. The guide says what
+goes in the daily note
 (`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly, monthly and quarterly notes and
-`core/impactLog.md`, and has omp make one signed local commit.
+`core/impactLog.md`.
 
 - **When.** launchd runs it every hour, on the hour, or when the Mac next wakes if it was
   asleep (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake:
@@ -145,17 +149,18 @@ Every hour omp brings the brain bank's notes up to date, with nobody at the term
   skipped, so running it again changes nothing, and a run with nothing to do ends at once.
   A day one run missed comes from a later one (Friday's after a weekend with the Mac
   shut); one older than 6 days is left alone.
-- **Lid closed.** While omp runs, `caffeinate -s` keeps the Mac running on power with the
-  lid closed (display off). On battery macOS sleeps anyway; if that run doesn't finish, a
-  later one finishes the day.
-- **Stuck runs.** omp stops after 45 minutes, and is killed 5 later. Signing goes through
-  1Password, which waits while it is locked: omp is told to give each commit 2 minutes and
-  one retry, then leave the note uncommitted, never unsigned.
-- **Failures.** A run that starts omp adds a few lines and omp's last answer to
-  `~/Library/Logs/brain-routine.log`, and one in a dark wake adds a line. A run where omp
-  fails, a note is missing, uncommitted or (for a day that is over) still a draft, or a
-  commit is unsigned also shows a macOS notification; something that stays broken shows one
-  every hour the Mac is awake.
+- **Lid closed.** While fetch and omp run, `caffeinate -s` keeps the Mac running on power
+  with the lid closed (display off). On battery macOS sleeps anyway; if that run doesn't
+  finish, a later one finishes the day.
+- **Stuck runs.** fetch is stopped after 5 minutes; omp stops after 20 minutes, and is
+  killed 5 later. Signing goes through 1Password, which waits while it is locked: each
+  commit attempt gets 2 minutes and one retry, then the notes stay uncommitted for the next
+  run, never unsigned.
+- **Failures.** A run that writes adds a few lines, with how long it took, and omp's last
+  answer to `~/Library/Logs/brain-routine.log`, and one in a dark wake adds a line. A run
+  where fetch or omp fails, a note is missing, uncommitted or (for a day that is over) still
+  a draft, or a commit is unsigned also shows a macOS notification; something that stays
+  broken shows one every hour the Mac is awake.
 - To run it now: `launchctl kickstart gui/$(id -u)/com.jlumley.brain-routine`. For
   another day's note: `BRAIN_ROUTINE_DATE=2026-12-08 bash brain-routine/routine`.
 

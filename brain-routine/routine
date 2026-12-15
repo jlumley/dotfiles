@@ -1,9 +1,14 @@
 #!/bin/bash
 # The brain bank's notes routine: a daily note for each weekday, the weekly note on Fridays,
 # and on a month's last weekday the monthly note (the quarterly note too when that month ends
-# a quarter). omp writes them, following the bank's own procedure
-# (skills/bank-routine/SKILL.md), which also keeps core/impactLog.md current and commits.
-# launchd runs this every hour, on the hour (com.jlumley.brain-routine.plist).
+# a quarter), with core/impactLog.md kept current. launchd runs this every hour, on the hour
+# (com.jlumley.brain-routine.plist). A run with a day to write takes three steps:
+#   1. the bank's skills/bank-routine/fetch gathers the day's evidence into one file: git, gh,
+#      quick curl, and meetings, mail and Slack through the Tool Gateway;
+#   2. omp writes the notes from that file, following the bank's skills/bank-routine/SKILL.md,
+#      with read, write and edit as its only built-in tools and no MCP servers (not
+#      --no-tools: that also drops the extension that provides the AI Proxy models);
+#   3. this script commits what omp wrote, signed, and checks it.
 #
 # - A day is done when its notes (its daily note, and the weekly, monthly or quarterly note
 #   it ends) were committed after the day was over; until then a note is a draft, because
@@ -17,20 +22,23 @@
 #   changes nothing, and a run with nothing to do ends at once, without a log line. A day
 #   one run missed comes from a later one, such as Friday's after a weekend with the Mac
 #   shut; one older than 6 days is left alone.
-# - omp runs without a terminal (omp -p) on the general model role (Sonnet, set in
-#   ~/.omp/agent/config.local.yml). It stops after 45 minutes, and is killed 5 later.
-# - omp starts only while the Mac is fully awake (graphics on, per `pmset -g systemstate`).
+# - fetch is stopped after 5 minutes. omp runs without a terminal (omp -p) on the general
+#   model role (Sonnet, set in ~/.omp/agent/config.local.yml) with medium thinking: the
+#   config's default, xhigh, kept the first turn going past 10 minutes. It stops after 20
+#   minutes, and is killed 5 later.
+# - The run starts only while the Mac is fully awake (graphics on, per `pmset -g systemstate`).
 #   launchd often runs the job in a dark wake, when a sleeping Mac wakes for a few seconds
 #   every 15 minutes: too short for omp, so that run logs one line and leaves the note to a
 #   later run.
-# - While omp runs, `caffeinate -s` keeps a Mac on power running with the lid closed (in a
-#   dark wake, display off). On battery macOS sleeps anyway; if that run doesn't finish, a
-#   later one finishes the day.
-# - Commits are signed through 1Password, which waits while it is locked: omp is told to
-#   give each commit 2 minutes and one retry, then leave the note uncommitted. Never unsigned.
+# - While fetch and omp run, `caffeinate -s` keeps a Mac on power running with the lid closed
+#   (in a dark wake, display off). On battery macOS sleeps anyway; if that run doesn't
+#   finish, a later one finishes the day.
+# - Commits are signed through 1Password, which waits while it is locked: each attempt gets
+#   2 minutes and a failed one is retried once, 10 seconds later; still failing, the notes
+#   stay uncommitted and the next run finishes them. Never unsigned.
 # - If a note it worked on ends up missing, uncommitted or, for a day that is over, still a
 #   draft, or a commit is unsigned, a macOS notification says what is wrong. Each run's
-#   lines and omp's last answer go to ~/Library/Logs/brain-routine.log.
+#   lines, with how long it took, and omp's last answer go to ~/Library/Logs/brain-routine.log.
 # - Weekends get no daily note unless there was a page or incident: weekend days are
 #   skipped, and such a day's note is asked for with BRAIN_ROUTINE_DATE.
 #
@@ -39,6 +47,7 @@
 
 bank=$HOME/.brain/memory-bank/personal
 procedure=$bank/skills/bank-routine/SKILL.md
+fetch=$bank/skills/bank-routine/fetch
 
 log() { echo "$(date '+%F %T') $*"; }
 
@@ -57,7 +66,7 @@ PATH=$HOME/.local/bin:$PATH
 export PI_CONFIG_FILES=$HOME/.omp/agent/config.local.yml
 
 cd "$bank" || fail "no bank at $bank"
-[ -f "$procedure" ] || fail "no procedure at $procedure"
+[ -f "$procedure" ] && [ -x "$fetch" ] || fail "no SKILL.md or fetch in $bank/skills/bank-routine"
 
 # committed: the note is there and git has no changes to it. finished: also its last commit
 # came after the day it covers (for the weekly, monthly or quarterly note, the day it is
@@ -101,6 +110,7 @@ for day in $days; do
   done
   [ ${#notes[@]} = 0 ] || break
 done
+[ ${#notes[@]} = 0 ] && day=$today # nothing else is due: this week's weekly note takes today so far
 ask=
 for a in "${asks[@]}"; do ask="${ask:+$ask, then }$a"; done
 this_week=history/daily/${today%-*}/$today-weeklyNote.md # a draft until today is over
@@ -119,16 +129,51 @@ for note in "${notes[@]}"; do
   if [ -e "$note" ] && ! committed "$note"; then left+=("$note")
   elif committed "$note" && ! finished "$note"; then drafts+=("$note"); fi
 done
-prompt="Follow the procedure in $procedure to write $ask."
+# The impact log is the routine's to change unless it holds someone else's uncommitted
+# changes (beside a note an earlier run left uncommitted, they are that run's).
+own_log=yes
+[ ${#left[@]} = 0 ] && [ -n "$(git status --porcelain -- core/impactLog.md)" ] && own_log=
+prompt="Today is $today. Write $ask, following the guide in your system prompt, from the evidence attached."
 [ ${#left[@]} = 0 ] || prompt="$prompt An earlier run stopped before committing ${left[*]}: finish its work."
 [ ${#drafts[@]} = 0 ] || prompt="$prompt These drafts were written before their day was over: add the rest of the day to ${drafts[*]}."
+[ -n "$own_log" ] || prompt="$prompt core/impactLog.md holds someone else's uncommitted changes: leave it alone this run."
 log "writing ${notes[*]}"
 [ ${#left[@]} = 0 ] || log "finishing what an earlier run left uncommitted: ${left[*]}"
 [ ${#drafts[@]} = 0 ] || log "adding the rest of the day to drafts: ${drafts[*]}"
+began=$(date +%s)
 start=$(git rev-parse HEAD)
-caffeinate -s timeout -k 1m 50m omp -p --model @general --max-time 45m \
-  "$prompt Give each commit attempt at most 2 minutes: signing waits while 1Password is locked."
+work=$(mktemp -d) || fail "no temporary folder"
+trap 'rm -rf "$work"' EXIT
+evidence=$work/evidence-$day.md
+caffeinate -s timeout 5m "$fetch" "$day" "${notes[@]}" >"$evidence" || fail "fetch exited $?"
+log "fetched the evidence for $day in $(($(date +%s) - began))s: $(wc -c <"$evidence" | tr -d ' ') bytes"
+caffeinate -s timeout -k 1m 25m omp -p --model @general --thinking medium --max-time 20m \
+  --only-mcp=none --no-lsp --tools read,write,edit --no-skills --no-rules --no-context-files --no-title \
+  --append-system-prompt "$procedure" "@$evidence" "$prompt"
 status=$?
+
+# Commit what omp changed: the notes, and the impact log when it is the routine's.
+files=("${notes[@]}")
+[ -n "$own_log" ] && files+=(core/impactLog.md)
+changed=() subject=
+for f in "${files[@]}"; do
+  [ -e "$f" ] && [ -n "$(git status --porcelain -- "$f")" ] || continue
+  changed+=("$f")
+  case $f in *Note.md)
+    name=${f##*/}
+    kind=${name:11}
+    subject="${subject:+$subject, }the ${name:0:10} ${kind%Note.md} note"
+    ;;
+  esac
+done
+if [ ${#changed[@]} != 0 ]; then
+  if [ -n "$subject" ]; then subject="Write $subject"; else subject="Update the impact log"; fi
+  git add -- "${changed[@]}"
+  for attempt in 1 2; do
+    [ $attempt = 1 ] || sleep 10
+    timeout 2m git commit -q -m "$subject" -m "$(printf -- '- %s\n' "${changed[@]}")" -- "${changed[@]}" && break
+  done
+fi
 
 problems=()
 [ $status = 0 ] || problems+=("omp exited $status") # 124: timed out
@@ -149,4 +194,4 @@ if [ ${#problems[@]} != 0 ]; then
   printf -v message '%s; ' "${problems[@]}"
   fail "${message%; }"
 fi
-log "done: ${notes[*]}"
+log "done in $(($(date +%s) - began))s: ${notes[*]}"
