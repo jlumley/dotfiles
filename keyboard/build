@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Builds QMK firmware for my Keychron K3 Max (ANSI, white backlight) from Keychron's QMK fork,
+# with the keymap in keyboard/k3_max (home row mods). Needs nix. Flash the .bin it prints
+# with Keychron Launcher (https://launcher.keychron.com, firmware update, upload a local file).
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+qmk=${QMK_HOME:-$HOME/.cache/keychron-qmk}
+
+if [ ! -d "$qmk/.git" ]; then
+  git clone --depth 1 -b 2025q3 --recurse-submodules --shallow-submodules \
+    https://github.com/Keychron/qmk_firmware.git "$qmk"
+fi
+
+keymap="$qmk/keyboards/keychron/k3_max/ansi/white/keymaps/jlumley"
+rm -rf "$keymap"
+cp -R "$here/k3_max" "$keymap"
+
+cd "$qmk"
+QMK_HOME="$qmk" nix shell nixpkgs#qmk nixpkgs#gcc-arm-embedded nixpkgs#dfu-util \
+  -c make -j8 keychron/k3_max/ansi/white:jlumley
+echo "$qmk/keychron_k3_max_ansi_white_jlumley.bin"
