@@ -1,8 +1,8 @@
 #pragma once
 
-// Home row mods: a mod only holds when the next key is on the other hand (chordal hold),
-// a quick mod+key press counts as a hold (permissive hold), and a mod key pressed within
-// 150 ms of the previous letter while typing is a plain letter (flow tap).
-#define CHORDAL_HOLD
+// Home row mods, timed to match my hand-built Corne (measured 2026-12-16, its source is lost):
+// a mod holds after 200 ms, or sooner when another key is pressed and released while it is
+// held (permissive hold, either hand), and tap-then-hold gives the mod, not a repeating letter.
+#define TAPPING_TERM 200
 #define PERMISSIVE_HOLD
-#define FLOW_TAP_TERM 150
+#define QUICK_TAP_TERM 0
