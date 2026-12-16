@@ -33,4 +33,9 @@ if [ -d "$HOME/.brain/memory-bank/personal" ]; then
 elif [ -L "$hire" ]; then
   rm "$hire"
 fi
+# lead-rules.md is botco's rules for every middle manager. The bank keeps botco's other files
+# (all-hands, notes) local; the rules live here so they're backed up. Only the work Mac's bank
+# has botco, so only there.
+[ -d "$HOME/.brain/memory-bank/personal/projects/generic/botco" ] &&
+  link omp/lead-rules.md "$HOME/.brain/memory-bank/personal/projects/generic/botco/local/lead-rules.md"
 link omp/everforest-kitty.json "$HOME/.omp/agent/themes/everforest-kitty.json"

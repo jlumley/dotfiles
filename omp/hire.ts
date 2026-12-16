@@ -1,9 +1,10 @@
 // /hire makes this session a middle manager: a long-lived agent that owns one swimlane (e.g.
 // code-review) in an org and can act in any repo, in its own herdr tab. An org is one piece of
 // work across repos, kept as a brain bank project folder; its watercooler is the org's audit log
-// and how its managers talk, and every org's managers share botco's all-hands. botco's rules and
-// all-hands live only in the work Mac's bank; elsewhere the brief leaves them out. Notes files keep
-// the lead-notes-*.md name that the bank routine reads.
+// and how its managers talk, and every org's managers share botco's all-hands. botco's rules
+// (omp/lead-rules.md, which omp/install links into botco's folder) and all-hands are only in the
+// work Mac's bank; elsewhere the brief leaves them out. Notes files keep the lead-notes-*.md name
+// that the bank routine reads.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
