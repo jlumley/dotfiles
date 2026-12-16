@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# managers: botco's middle managers and their herdr tabs. A manager is an omp session /hire named
+# "<org> · <swimlane>" whose notes file is still in the brain bank; when several sessions have the
+# name, the newest is the manager. Closing its tab loses nothing omp has written, so `open` resumes
+# that same session in a new tab. `restart` (to load new extension code) waits until restarting
+# loses nothing: the agent idle, no background job of this run still going, and anything typed in
+# its input box put back afterwards.
+set -euo pipefail
+
+bank=$HOME/.brain/memory-bank/personal/projects/generic
+sessions=$HOME/.omp/agent/sessions
+
+usage() {
+  cat <<'EOF'
+usage: managers                  every manager, newest first: its herdr tab, or closed
+       managers open <name>      reopen a closed manager in a new herdr tab, on its own session
+       managers restart <name>   restart a running manager in place, once that loses nothing
+<name> is any part of "<org> · <swimlane>" that matches one manager.
+EOF
+}
+
+die() {
+  echo "managers: $*" >&2
+  exit 1
+}
+
+# One line per manager, newest first: name, session file, cwd, last write (tab-separated).
+managers() {
+  local seen="|" file name cwd
+  while IFS= read -r file; do
+    name=$(head -n 1 "$file" | jq -r 'select(.type == "title") | .title // empty' 2>/dev/null) || continue
+    case $name in *" · "*) ;; *) continue ;; esac
+    [ -f "$bank/${name% · *}/local/lead-notes-${name##* · }.md" ] || continue
+    case $seen in *"|$name|"*) continue ;; esac
+    seen="$seen$name|"
+    cwd=$(sed -n 2p "$file" | jq -r 'select(.type == "session") | .cwd // empty' 2>/dev/null) || true
+    printf '%s\t%s\t%s\t%s\n' "$name" "$file" "${cwd:-$HOME}" "$(date -r "$file" '+%Y-%m-%d %H:%M')"
+  done < <(ls -t "$sessions"/*/*.jsonl 2>/dev/null)
+}
+
+# The manager matching $1, or why not.
+find_manager() {
+  local matches
+  matches=$(managers | awk -F '\t' -v q="$1" 'index(tolower($1), tolower(q))')
+  [ -n "$matches" ] || die "no manager matches \"$1\"; run managers to list them"
+  [ "$(printf '%s\n' "$matches" | wc -l)" -eq 1 ] ||
+    die "\"$1\" matches several managers: $(printf '%s\n' "$matches" | cut -f1 | paste -sd ',' - | sed 's/,/, /g')"
+  printf '%s\n' "$matches"
+}
+
+# The herdr pane running this session file, if any.
+pane_of() {
+  herdr pane list | jq -r --arg file "$1" '.result.panes[] | select(.agent_session.value == $file) | .pane_id' | head -n 1
+}
+
+list() {
+  local panes tabs name file cwd at where
+  panes=$(herdr pane list) || die "herdr isn't running"
+  tabs=$(herdr tab list)
+  while IFS=$'\t' read -r name file cwd at; do
+    where=$(jq -r --arg file "$file" --argjson tabs "$tabs" '
+      [.result.panes[] | select(.agent_session.value == $file) | .tab_id] | first // empty
+      | . as $tab | $tabs.result.tabs[] | select(.tab_id == $tab) | "tab \"" + .label + "\""' <<<"$panes")
+    printf '%-48s %-28s last active %s\n' "$name" "${where:-closed}" "$at"
+  done < <(managers)
+}
+
+# Waits until omp in pane $1 runs session file $2 and is ready for input.
+wait_ready() {
+  local i pane
+  for i in $(seq 60); do
+    pane=$(herdr pane get "$1" | jq -c '.result.pane | {agent, agent_status, s: .agent_session.value}')
+    if [ "$(jq -r '.agent + " " + .s' <<<"$pane")" = "omp $2" ] &&
+      [[ $(jq -r .agent_status <<<"$pane") =~ ^(idle|done)$ ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+open() {
+  local name file cwd at pane workspace
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  pane=$(pane_of "$file")
+  [ -z "$pane" ] || { echo "$name is already running (pane $pane)"; return 0; }
+  workspace=$(herdr workspace list | jq -r '[.result.workspaces[] | select(.focused)][0].workspace_id // .result.workspaces[0].workspace_id')
+  pane=$(herdr tab create --workspace "$workspace" --cwd "$cwd" --label "$name" | jq -r '.result.root_pane.pane_id')
+  herdr pane run "$pane" "omp -r $(printf %q "$file")" >/dev/null
+  wait_ready "$pane" "$file" || die "omp didn't come up on $name's session in pane $pane; look at that tab"
+  echo "$name reopened in pane $pane on its session ($file)"
+}
+
+# What is typed in the omp input box in pane $1, one line per line; fails when the box can't be
+# found. omp's grey suggestion of your next message (its colour in everforest-kitty) isn't typed.
+typed() {
+  herdr pane read "$1" --source visible --ansi | perl -e '
+    my @l = <STDIN>;
+    my $bar = -1;
+    for my $i (0 .. $#l) { (my $plain = $l[$i]) =~ s/\e\[[0-9;?]*[A-Za-z]//g; $bar = $i if $plain =~ /\b(NORMAL|INSERT|VISUAL|REPLACE)\b/ }
+    exit 3 if $bar < 0;
+    for my $line (@l[$bar + 1 .. $#l]) {
+      $line =~ s/\e\[38;2;122;132;120m[^\e]*//g;
+      $line =~ s/\e\[[0-9;?]*[A-Za-z]//g;
+      $line =~ s/\r?\n$//;
+      $line =~ s/^\s*(?:\xe2\x95[\xad-\xb0]\xe2\x94\x80|\xe2\x94\x82)\s?//;
+      $line =~ s/\s+$//;
+      print "$line\n" if length $line;
+    }'
+}
+
+# Background jobs this omp run started that haven't ended, from its session file: tool results
+# still "running" with no job_result, written since process $2 started.
+running_jobs() {
+  local since
+  since=$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$(LC_ALL=C /bin/ps -o lstart= -p "$2" | sed 's/  */ /g; s/ *$//')" +%s)
+  jq -rs --argjson since "$since" '
+    ([.[] | select(.type == "custom" and .customType == "job_result") | .data.toolCallId]) as $done
+    | [.[] | select(.type == "message" and .message.role == "toolResult" and .message.details.async.state? == "running")
+        | select((.timestamp | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) >= $since)
+        | select(.message.toolCallId as $id | $done | index($id) | not)
+        | .message.details.async.jobId]
+    | join(" ")' "$1"
+}
+
+restart() {
+  local name file cwd at pane info status focused pid why last="" quiet=0 draft="" lines jobs i checked=""
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  pane=$(pane_of "$file")
+  [ -n "$pane" ] || die "$name isn't running; reopen it with: managers open \"$1\""
+  pid=$(herdr pane process-info --pane "$pane" | jq -r '.result.process_info.foreground_processes[0].pid')
+
+  # Three checks in a row, 10 s apart, that restarting now loses nothing.
+  while [ $quiet -lt 3 ]; do
+    [ -z "$checked" ] || sleep 10
+    checked=1
+    info=$(herdr pane get "$pane" | jq -c '.result.pane') || die "$name's pane $pane is gone"
+    [ "$(jq -r '.agent_session.value' <<<"$info")" = "$file" ] || die "pane $pane no longer runs $name"
+    status=$(jq -r .agent_status <<<"$info")
+    focused=$(jq -r .focused <<<"$info")
+    why=""
+    [[ $status =~ ^(idle|done)$ ]] || why="it is $status"
+    if [ -z "$why" ]; then
+      jobs=$(running_jobs "$file" "$pid")
+      [ -z "$jobs" ] || why="its background jobs are still running ($jobs)"
+    fi
+    if [ -z "$why" ]; then
+      if ! draft=$(typed "$pane"); then
+        why="its input box can't be read"
+      else
+        lines=$(printf '%s' "$draft" | grep -c . || true)
+        if [ "$lines" -gt 1 ]; then
+          why="several lines are typed in its input box"
+        elif [ "$lines" -eq 1 ] && [ "$focused" = true ]; then
+          why="someone is typing in it"
+        fi
+      fi
+    fi
+    if [ -n "$why" ]; then
+      [ "$why" = "$last" ] || echo "$name: waiting, $why"
+      last=$why
+      quiet=0
+    else
+      quiet=$((quiet + 1))
+    fi
+  done
+
+  herdr pane send-keys "$pane" ctrl+c >/dev/null
+  sleep 1
+  herdr pane send-keys "$pane" ctrl+d >/dev/null
+  for i in $(seq 20); do
+    [ "$(herdr pane get "$pane" | jq -r '.result.pane.agent')" = null ] && break
+    sleep 1
+  done
+  [ "$(herdr pane get "$pane" | jq -r '.result.pane.agent')" = null ] ||
+    die "$name didn't exit in pane $pane; nothing restarted${draft:+ (its draft: $draft)}"
+  herdr pane run "$pane" "cd $(printf %q "$cwd") && omp -r $(printf %q "$file")" >/dev/null
+  wait_ready "$pane" "$file" ||
+    die "omp didn't come back on $name's session in pane $pane; look at that tab${draft:+ (its draft: $draft)}"
+
+  if [ -n "$draft" ]; then
+    herdr pane read "$pane" --source visible | grep -q -E '\bINSERT\b' || herdr pane send-keys "$pane" i >/dev/null
+    herdr pane send-text "$pane" "$draft" >/dev/null
+    herdr pane send-keys "$pane" esc >/dev/null
+    sleep 1
+    [ "$(typed "$pane" || true)" = "$draft" ] ||
+      die "$name restarted, but its draft didn't go back in; retype it: $draft"
+  fi
+  echo "$name restarted on its session${draft:+, draft put back}"
+}
+
+case "${1:-list}" in
+  list) list ;;
+  open | restart)
+    [ $# -eq 2 ] || { usage >&2; exit 2; }
+    "$1" "$2"
+    ;;
+  -h | --help | help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
