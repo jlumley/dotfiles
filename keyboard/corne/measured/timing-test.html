@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Corne timing test</title>
+<style>
+body{font:16px/1.5 -apple-system,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;background:#2d353b;color:#d3c6aa}
+h1{font-size:1.3em} .drill{border:1px solid #475258;border-radius:8px;padding:1em;margin:1em 0}
+.cur{border-color:#a7c080;background:#343f44} .done{opacity:.5}
+button{font-size:1em;padding:.4em 1em;margin-right:.5em;border-radius:6px;border:1px solid #7a8478;background:#475258;color:#d3c6aa;cursor:pointer}
+#log{font:13px ui-monospace,monospace;white-space:pre;height:9em;overflow:auto;background:#232a2e;padding:.5em;border-radius:6px}
+kbd{background:#475258;border-radius:4px;padding:0 .35em} .n{color:#a7c080;font-weight:bold}
+</style></head><body>
+<h1>Corne timing test</h1>
+<p>Do each drill on the <b>Corne</b> unless it says K3. Use the mouse for the buttons, so the keyboard only types the drills. Go at your normal speed; mistakes are fine, just keep going.</p>
+<div id="drills"></div>
+<p><button onclick="prev()">Back</button><button onclick="next()">Next drill</button><button onclick="send()">Send results</button> <span id="status"></span></p>
+<div id="log"></div>
+<script>
+const drills = [
+ ["clock", "Clock: press the K3's <kbd>→</kbd> and the Corne's <kbd>F</kbd> at the same moment (one hand each). Keep F held about a second, then let go of both.", 8],
+ ["tap", "Tap the Corne's <kbd>F</kbd> on its own, the way you'd type it.", 6],
+ ["perm", "Hold <kbd>F</kbd>, quickly tap <kbd>H</kbd> (press and release), then release F. All fast, like typing a shortcut.", 6],
+ ["hookp", "Hold <kbd>F</kbd>, press <kbd>H</kbd> and keep it down, release F, then release H. All fast.", 6],
+ ["same", "Same as the third drill but with <kbd>G</kbd> (same hand): hold <kbd>F</kbd>, quickly tap <kbd>G</kbd>, release F.", 6],
+ ["roll", "Type <kbd>e</kbd> then immediately press <kbd>F</kbd> and hold it about a second. Vary the gap: some very fast, some slower.", 8],
+ ["qtap", "Tap <kbd>F</kbd>, then right away press <kbd>F</kbd> again and hold it about a second.", 5],
+ ["words", "Type this sentence twice at full speed, no fixing typos: <i>the quick brown fox jumps over the lazy dog, sadly fast</i>", 2],
+];
+let cur = 0; const events = [];
+function render(){
+  document.getElementById('drills').innerHTML = drills.map((d,i)=>
+    `<div class="drill ${i==cur?'cur':''} ${i<cur?'done':''}"><span class="n">${i+1}/${drills.length}</span> ${d[1]} <b>×${d[2]}</b></div>`).join('');
+  document.querySelector('.cur')?.scrollIntoView({block:'nearest'});
+}
+function next(){ if(cur<drills.length-1) cur++; render(); }
+function prev(){ if(cur>0) cur--; render(); }
+function rec(type,e){
+  events.push({t:e.timeStamp, type, code:e.code, key:e.key, rep:e.repeat, drill:drills[cur][0],
+               mods:(e.shiftKey?'S':'')+(e.ctrlKey?'C':'')+(e.altKey?'A':'')+(e.metaKey?'G':'')});
+  const l=document.getElementById('log');
+  l.textContent += `${drills[cur][0].padEnd(6)} ${e.timeStamp.toFixed(1).padStart(10)} ${type.padEnd(3)} ${e.code}${e.repeat?' (repeat)':''}\n`;
+  l.scrollTop=l.scrollHeight;
+}
+addEventListener('keydown',e=>{e.preventDefault();rec('dn',e)},true);
+addEventListener('keyup',e=>{e.preventDefault();rec('up',e)},true);
+async function send(){
+  const r = await fetch('/log',{method:'POST',body:JSON.stringify({ua:navigator.userAgent,events})});
+  document.getElementById('status').textContent = r.ok ? `sent ${events.length} events` : 'send failed';
+}
+render();
+</script></body></html>

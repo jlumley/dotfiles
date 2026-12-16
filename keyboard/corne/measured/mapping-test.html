@@ -1,0 +1,115 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Corne keymap mapping</title>
+<style>
+body{font:16px/1.5 -apple-system,sans-serif;max-width:900px;margin:1.5em auto;padding:0 1em;background:#2d353b;color:#d3c6aa}
+h1{font-size:1.3em;margin:.2em 0} #board{position:relative;height:270px;margin:1em 0}
+.k{position:absolute;width:62px;height:56px;border:1px solid #475258;border-radius:7px;background:#343f44;font-size:12px;text-align:center;overflow:hidden;cursor:pointer}
+.k .t{font-size:15px;font-weight:600;margin-top:6px;white-space:nowrap} .k .h{color:#e69875;font-size:11px}
+.k.cur{border:2px solid #a7c080;background:#425047} .k.held{border:2px solid #dbbc7f;background:#4d4c43} .k.done{color:#9da9a0}
+#instr{font-size:1.15em;padding:.6em .8em;border-radius:8px;background:#343f44;border:1px solid #a7c080}
+button{font-size:.95em;padding:.35em .9em;margin:.3em .4em .3em 0;border-radius:6px;border:1px solid #7a8478;background:#475258;color:#d3c6aa;cursor:pointer}
+input{font-size:1em;padding:.3em;border-radius:6px;border:1px solid #7a8478;background:#232a2e;color:#d3c6aa;width:22em}
+#warn{display:none;background:#e67e80;color:#2d353b;padding:.5em .8em;border-radius:8px;margin:.5em 0;font-weight:600}
+#log{font:12px ui-monospace,monospace;white-space:pre;height:6em;overflow:auto;background:#232a2e;padding:.4em;border-radius:6px}
+.small{color:#9da9a0;font-size:.9em}
+</style></head><body>
+<h1>Corne keymap mapping</h1>
+<p class="small">Use the Corne for the key presses and the mouse for the buttons. If the Corne stops typing, you probably hit its boot key: tell me and I'll bring it back. If a key does nothing on screen (volume, media, RGB, boot), type what it does in the note box (with the K3) and press Enter, or click <b>Nothing happened</b>.</p>
+<div id="warn">Focus left this page (something opened?). Click here, then press <b>Redo</b> for this key.</div>
+<div id="instr"></div>
+<div id="board"></div>
+<div>
+ <button onclick="nothing()">Nothing happened</button>
+ <input id="note" placeholder="note, e.g. volume up, RGB toggle (Enter = save and next)">
+</div>
+<div>
+ <button onclick="redo()">Redo this key</button><button onclick="back()">Back one key</button><button onclick="advance()">Next (keep what's recorded)</button>
+ <span id="status" class="small"></span>
+</div>
+<div id="menu"></div>
+<div id="log"></div>
+<script>
+const keys=[]; const pos={};
+// 3x5 + 3 thumbs: the outer column on each hand (L c0, R c5) is unused.
+for(let r=0;r<3;r++){ for(const s of ['L','R']) for(let c=0;c<6;c++){ if((s=='L'&&c==0)||(s=='R'&&c==5)) continue; const id=`${s}${r}${c}`; keys.push(id); pos[id]=[s=='L'?(c-1)*68:430+c*68, r*64]; } }
+for(const s of ['L','R']) for(let t=0;t<3;t++){ const id=`${s}T${t}`; keys.push(id); pos[id]=[s=='L'?(2+t)*68+10:430+t*68-10, 3*64+14]; }
+let phase='tap', held=[], idx=0, timer=null; let steps={}; const pressed=new Set();
+const order=()=>phase=='tap'||phase=='hold'?keys:keys.filter(k=>!held.includes(k));
+const sk=(p,h,k)=>`${p}|${h.join('+')}|${k}`;
+const curKey=()=>order()[idx]; const cur=()=>{const k=sk(phase,held,curKey()); return steps[k]||(steps[k]={events:[],note:''});};
+const MODS={Shift:'⇧',Control:'⌃',Alt:'⌥',Meta:'⌘'};
+function label(st){
+  if(!st) return ''; if(st.note) return '📝'+st.note;
+  const dn=st.events.filter(e=>e.type=='dn'&&!e.rep);
+  const non=dn.filter(e=>!MODS[e.key]); const mods=[...new Set(dn.filter(e=>MODS[e.key]).map(e=>MODS[e.key]))].join('');
+  if(non.length) return (non.length==1 && e1(non[0]).length<=1 && dn.length-non.length<=1 && mods=='⇧') ? e1(non[0]) : mods+non.map(e1).join(' ');
+  return mods || (st.events.length?'?':'∅');
+}
+const e1=e=>e.key==' '?'Spc':e.key.length==1?e.key:e.key.replace('Arrow','').replace('Backspace','Bksp').replace('Escape','Esc');
+function render(){
+  const b=document.getElementById('board'); b.innerHTML='';
+  for(const id of keys){
+    const d=document.createElement('div'); d.className='k'; const [x,y]=pos[id]; d.style.left=x+'px'; d.style.top=y+'px';
+    let main, sub='';
+    if(phase=='layer'){ main=label(steps[sk('layer',held,id)]); sub=label(steps[sk('tap',[],id)]); }
+    else { main=label(steps[sk('tap',[],id)]); const h=steps[sk('hold',[],id)]; sub=h?'hold: '+label(h):''; }
+    d.innerHTML=`<div class="t">${main||'&nbsp;'}</div><div class="h">${sub}</div>`;
+    if(held.includes(id)) d.classList.add('held'); else if(phase!='menu' && id==curKey()) d.classList.add('cur');
+    b.appendChild(d);
+  }
+  const n=order().length, hl=held.map(k=>label(steps[sk('tap',[],k)])||k).join(' + ');
+  document.getElementById('instr').innerHTML = phase=='tap'? `Pass 1 of 3, key ${idx+1}/${n}: <b>tap</b> the highlighted key once.`
+    : phase=='hold'? `Pass 2 of 3, key ${idx+1}/${n}: <b>press and hold</b> the highlighted key for about a second, then release.`
+    : phase=='layer'? `Layer under <b>${hl}</b>, key ${idx+1}/${n}: hold <b>${hl}</b>, tap the highlighted key, release it, then let go of ${hl}.`
+    : `Pass 3: pick a layer to map. Keys that did nothing when held are likely layer keys.`;
+  document.getElementById('menu').innerHTML = phase=='menu'? menuHtml() : '';
+}
+function candidates(){ return keys.filter(k=>{const s=steps[sk('hold',[],k)]; return s && s.events.length==0;}); }
+function menuHtml(){
+  const c=candidates(); const name=k=>(label(steps[sk('tap',[],k)])||'')+` (${k})`;
+  let h='<p>'; for(const k of c) h+=`<button onclick='startLayer(${JSON.stringify([k])})'>Hold ${name(k)}</button>`;
+  for(let i=0;i<c.length;i++) for(let j=i+1;j<c.length;j++) h+=`<button onclick='startLayer(${JSON.stringify([c[i],c[j]])})'>Hold ${name(c[i])} + ${name(c[j])}</button>`;
+  const doneL=[...new Set(Object.keys(steps).filter(s=>s.startsWith('layer|')).map(s=>s.split('|')[1]))];
+  h+=`</p><p class="small">Mapped so far: ${doneL.join(', ')||'none'}. Click any key on the picture to map the layer under it instead.</p><button onclick="finish()">Finish and send</button>`;
+  return h;
+}
+function startLayer(h){ phase='layer'; held=h; idx=0; render(); }
+function advance(){
+  clearTimeout(timer); save();
+  if(idx<order().length-1){ idx++; }
+  else if(phase=='tap'){ phase='hold'; idx=0; }
+  else { phase='menu'; held=[]; idx=0; }
+  pressed.clear(); render();
+}
+function redo(){ clearTimeout(timer); const k=sk(phase,held,curKey()); delete steps[k]; pressed.clear(); document.getElementById('warn').style.display='none'; render(); }
+function back(){ clearTimeout(timer); if(idx>0){ idx--; } redo(); }
+function nothing(){ const n=document.getElementById('note'); cur().note=n.value.trim(); n.value=''; n.blur(); advance(); }
+document.getElementById('note').addEventListener('keydown',e=>{ if(e.key=='Enter'){ e.preventDefault(); nothing(); } });
+document.getElementById('board').addEventListener('click',e=>{
+  if(phase!='menu') return; const d=e.target.closest('.k'); if(!d) return; startLayer([keys[[...d.parentNode.children].indexOf(d)]]);
+});
+function rec(type,e){
+  if(document.activeElement===document.getElementById('note') || phase=='menu') return;
+  e.preventDefault();
+  cur().events.push({t:e.timeStamp,type,code:e.code,key:e.key,rep:e.repeat});
+  if(type=='dn') pressed.add(e.code); else pressed.delete(e.code);
+  const l=document.getElementById('log'); l.textContent+=`${phase} ${held.join('+')||'-'} ${curKey()} ${type} ${e.code} ${e.key}${e.repeat?' R':''}\n`; l.scrollTop=l.scrollHeight;
+  clearTimeout(timer); if(pressed.size==0) timer=setTimeout(advance, phase=='hold'?500:400);
+  render();
+}
+addEventListener('keydown',e=>rec('dn',e),true); addEventListener('keyup',e=>rec('up',e),true);
+addEventListener('blur',()=>{ if(phase!='menu') document.getElementById('warn').style.display='block'; });
+document.getElementById('warn').onclick=()=>{document.getElementById('warn').style.display='none';};
+async function save(final){
+  const r=await fetch(final?'/log':'/save',{method:'POST',body:JSON.stringify({keys,steps,ua:navigator.userAgent})});
+  document.getElementById('status').textContent = r.ok? (final?'sent, thanks':'saved') : 'save failed';
+}
+function finish(){ save(true); }
+(async()=>{ // pick up where the last session left off
+  try{ const r=await fetch('mapping.json',{cache:'no-store'}); if(r.ok){ steps=(await r.json()).steps||{};
+    const miss=p=>keys.findIndex(k=>!steps[sk(p,[],k)]);
+    let i=miss('tap'); if(i>=0){ phase='tap'; idx=i; } else { i=miss('hold'); if(i>=0){ phase='hold'; idx=i; } else phase='menu'; }
+    document.getElementById('status').textContent='restored saved progress'; } }catch(e){}
+  render();
+})();
+</script></body></html>

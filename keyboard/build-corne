@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 # Builds QMK firmware for my hand-built Corne (crkbd rev1, ATmega32U4 with the Atmel DFU
 # bootloader): Miryoku with QWERTY letters and vi-style nav, the layout it has run since its
-# original source was lost. Layers: keyboard/crkbd-keymap.md. Needs nix.
-#
-# To flash: hold Space and double-tap Q to enter the bootloader, then
-#   nix shell nixpkgs#dfu-programmer -c sh -c 'dfu-programmer atmega32u4 erase && dfu-programmer atmega32u4 flash <hex> && dfu-programmer atmega32u4 launch'
+# original source was lost. Pinned to the Miryoku commit that was checked against the real
+# keyboard. Layers and flashing: keyboard/README.md and keyboard/corne/keymap.md. Needs nix.
 set -euo pipefail
 
+rev=a014046cc6910aa77dbeca2aa41ca407d5ef1446 # manna-harbour/miryoku_qmk, miryoku branch, 2025-02-28
 qmk=${MIRYOKU_HOME:-$HOME/.cache/miryoku-qmk}
 
 if [ ! -d "$qmk/.git" ]; then
-  git clone --depth 1 -b miryoku --recurse-submodules --shallow-submodules \
-    https://github.com/manna-harbour/miryoku_qmk.git "$qmk"
+  git init -q "$qmk"
+  git -C "$qmk" remote add origin https://github.com/manna-harbour/miryoku_qmk.git
+fi
+if [ "$(git -C "$qmk" rev-parse -q --verify HEAD || true)" != "$rev" ]; then
+  git -C "$qmk" fetch -q --depth 1 origin "$rev"
+  git -C "$qmk" checkout -q "$rev"
+  git -C "$qmk" submodule update -q --init --recursive --depth 1
 fi
 
-# This QMK (2025-02) needs appdirs, which the current nixpkgs qmk CLI no longer ships, and
-# the avr-gcc that comes with that CLI.
+# This QMK needs appdirs, which the current nixpkgs qmk CLI no longer ships, and the
+# avr-gcc that comes with that CLI.
 appdirs=$(nix build nixpkgs#python3Packages.appdirs --print-out-paths --no-link)
 avrgcc=$(nix path-info -r nixpkgs#qmk | grep -- '-avr-gcc-wrapper-' | head -1)
 export NIX_PYTHONPATH="$(echo "$appdirs"/lib/python3*/site-packages)"
