@@ -61,8 +61,9 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   its splits and, at the edge, asks herdr to focus the next pane; zsh (`.zshrc`) does the
   same at the prompt. Both only inside herdr (`HERDR_ENV=1`).
 - **herdr's agent sidebar.** omp rows show `$task`, reported by
-  `omp/herdr-omp-task.ts`: the omp session name without its emoji. Other agents show their
-  terminal title.
+  `omp/herdr-omp-task.ts`: the omp session name without its emoji, and `$needs` in red
+  ("needs you") while the session's last reply ends with a "Waiting on you" list. Other
+  agents show their terminal title.
 - **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
   instead of workspaces: a TODO title over three lists, IMPORTANT (high priority or due
   within a week), QUICK (`t a … q` or `t q <id>` marks a few-minute task) and LATER for

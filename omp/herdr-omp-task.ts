@@ -1,5 +1,6 @@
 // Shows the omp session name in herdr's Agent sidebar as the $task token, without
-// omp's "π <status>" terminal-title prefix or the name's leading emoji.
+// omp's "π <status>" terminal-title prefix or the name's leading emoji, and $needs:
+// "needs you" while the last reply ends its turn with a "Waiting on you" list.
 // Pairs with [ui.sidebar.agents.rows_by_agent] omp in ~/.config/herdr/config.toml.
 // Display-only: herdr's own integration (herdr-omp-agent-state.ts, managed by herdr)
 // still owns working/blocked state and session restore.
@@ -38,12 +39,20 @@ function deliver(request: object): Promise<void> {
   return promise;
 }
 
-function send(task: string | null): Promise<void> {
+// The last reply of a finished run asks Jeremy for something.
+export function needsYou(messages): boolean {
+  const reply = messages?.findLast(message => message.role === "assistant");
+  const content = reply?.content;
+  const text = typeof content === "string" ? content : (content ?? []).map(block => (block.type === "text" ? block.text : "")).join("\n");
+  return /waiting on you/i.test(text);
+}
+
+function send(task: string | null, needs: string | null): Promise<void> {
   seq += 1;
   const request = {
     id: `${source}:${seq}`,
     method: "pane.report_metadata",
-    params: { pane_id: paneId, source, seq, tokens: { task } },
+    params: { pane_id: paneId, source, seq, tokens: { task, needs } },
   };
   queue = queue.then(() => deliver(request));
   return queue;
@@ -58,13 +67,15 @@ export default function (pi) {
 
   let active = false;
   let reported: string | undefined;
+  let needs: string | null = null;
   let timer: NodeJS.Timeout | undefined;
 
   function check() {
     const task = taskLabel(pi.getSessionName());
-    if (task === reported) return;
-    reported = task;
-    void send(task);
+    const state = `${task}\n${needs}`;
+    if (state === reported) return;
+    reported = state;
+    void send(task, needs);
   }
 
   // Only the interactive root session reports; subagent sessions have no UI.
@@ -81,13 +92,18 @@ export default function (pi) {
 
   pi.on("session_start", (_event, ctx) => activate(ctx));
   pi.on("session_switch", (_event, ctx) => activate(ctx));
-  pi.on("agent_start", (_event, ctx) => activate(ctx));
-  pi.on("agent_end", () => {
-    if (active) check();
+  pi.on("agent_start", (_event, ctx) => {
+    needs = null;
+    activate(ctx);
+  });
+  pi.on("agent_end", event => {
+    if (!active) return;
+    needs = needsYou(event.messages) ? "needs you" : null;
+    check();
   });
   pi.on("session_shutdown", () => {
     if (!active) return;
     clearInterval(timer);
-    return send(null);
+    return send(null, null);
   });
 }

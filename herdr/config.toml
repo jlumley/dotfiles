@@ -76,11 +76,12 @@ rows = [
 ]
 
 # omp's terminal title starts with "π <spinner>", so omp rows use $task instead: the
-# session name without its emoji, reported by ~/.omp/agent/extensions/herdr-omp-task.ts.
+# session name without its emoji, reported by ~/.omp/agent/extensions/herdr-omp-task.ts,
+# which also reports $needs ("needs you") while the last reply ends with "Waiting on you".
 [ui.sidebar.agents.rows_by_agent]
 omp = [
   ["state_icon", "$task"],
-  [{ token = "agent", dim = true }, { token = "state_text", dim = true }],
+  [{ token = "agent", dim = true }, { token = "state_text", dim = true }, { token = "$needs", fg = "#e67e80", bold = true }],
 ]
 
 # The Spaces panel can't be hidden in herdr 0.9.5, so it shows open to-dos instead of

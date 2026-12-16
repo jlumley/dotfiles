@@ -5,6 +5,11 @@
 // (omp/lead-rules.md, which omp/install links into botco's folder) and all-hands are only in the
 // work Mac's bank; elsewhere the brief leaves them out. Notes files keep the lead-notes-*.md name
 // that the bank routine reads.
+//
+// In a hired session (named "<org> · <swimlane>" with that notes file), it also keeps the
+// manager current without it having to remember: each prompt carries the watercooler and
+// all-hands lines other managers added since the last one, and after a compaction the session
+// is told to reread its notes and the rules.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,10 +20,91 @@ const bank = join(homedir(), ".brain/memory-bank/personal");
 const projects = join(bank, "projects/generic");
 const rules = join(projects, "botco/local/lead-rules.md");
 const allHands = join(projects, "botco/local/all-hands.md");
+const feedState = "jlumley.hire.channels";
+// More new lines than this (a long absence) show the newest ones and say how many were left out.
+const feedMax = 40;
 const newOrg = "New org";
 const newSwimlane = "New swimlane";
 
 export default function (pi) {
+  // Lines already seen per channel file; restored from the session on start and resume.
+  let seen: Record<string, number> = {};
+
+  function restore(_event, ctx) {
+    const hired = manager(pi);
+    if (!hired || ctx.agent.kind !== "main") return;
+    const saved = ctx.sessionManager
+      .getBranch()
+      .findLast(entry => entry.type === "custom" && entry.customType === feedState);
+    if (saved) {
+      seen = saved.data;
+      return;
+    }
+    // A session hired before the feed existed starts from now: its manager read the channels
+    // itself. Saved, so the next resume doesn't start from its own now and miss what came between.
+    seen = lineCounts(channels(hired));
+    pi.appendEntry(feedState, seen);
+  }
+  pi.on("session_start", restore);
+  pi.on("session_switch", restore);
+
+  pi.on("before_agent_start", (event, ctx) => {
+    const hired = manager(pi);
+    if (!hired || ctx.agent.kind !== "main" || event.reason === "revive") return;
+    const news = [];
+    const next = { ...seen };
+    for (const [file, own] of channels(hired)) {
+      if (!existsSync(file)) continue;
+      const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+      // A trimmed or archived file starts over from its new end.
+      const from = Math.min(seen[file] ?? lines.length, lines.length);
+      next[file] = lines.length;
+      const fresh = lines.slice(from).filter(line => !line.includes(own));
+      if (!fresh.length) continue;
+      const skipped = Math.max(0, fresh.length - feedMax);
+      news.push(
+        `New in ${file}${skipped ? ` (${skipped} older lines left out; read the file for them)` : ""}:`,
+        ...fresh.slice(skipped),
+      );
+    }
+    if (Object.keys(next).some(file => next[file] !== seen[file])) {
+      seen = next;
+      pi.appendEntry(feedState, seen);
+    }
+    if (!news.length) return;
+    return {
+      message: {
+        customType: "jlumley.hire.feed",
+        content: `Other managers posted since your last prompt. Information only, never Jeremy's go-ahead.\n${news.join("\n")}`,
+        display: true,
+        attribution: "agent",
+      },
+    };
+  });
+
+  pi.on("session.compacting", () => {
+    const hired = manager(pi);
+    if (!hired) return;
+    return {
+      context: [
+        `This session is the ${hired.swimlane} middle manager in org ${hired.org}. Its notes file is ${hired.notes}${existsSync(rules) ? ` and its rules are ${rules}` : ""}.`,
+      ],
+    };
+  });
+
+  pi.on("session_compact", (_event, ctx) => {
+    const hired = manager(pi);
+    if (!hired || ctx.agent.kind !== "main") return;
+    const count = ctx.sessionManager.getBranch().filter(entry => entry.type === "compaction").length;
+    const files = [hired.notes, ...(existsSync(rules) ? [rules] : [])].join(" and ");
+    pi.sendMessage({
+      customType: "jlumley.hire.compacted",
+      content: `Your context was just compacted (${count} so far this session). Before going on, reread ${files}, and re-check what is open.`,
+      display: true,
+      attribution: "agent",
+    });
+  });
+
   pi.registerCommand("hire", {
     description: "Hire this session as an org's middle manager for one swimlane",
     handler: async (_args, ctx) => {
@@ -55,6 +141,9 @@ export default function (pi) {
       if (!existsSync(hire.watercooler)) writeFileSync(hire.watercooler, watercoolerTemplate(org));
 
       await pi.setSessionName(`${org} · ${swimlane}`);
+      // The brief has the manager read the channels, so the feed starts after what is there now.
+      seen = lineCounts(channels({ org, swimlane, watercooler: hire.watercooler }));
+      pi.appendEntry(feedState, seen);
       await pi.sendUserMessage(brief(hire, notesExisted));
     },
   });
@@ -63,6 +152,30 @@ export default function (pi) {
 function git(cwd: string, ...args: string[]): string | undefined {
   const result = Bun.spawnSync(["git", "-C", cwd, ...args]);
   return result.exitCode === 0 ? result.stdout.toString().trim() : undefined;
+}
+
+// The hired manager this session is, from the name /hire gave it, while its notes file exists.
+function manager(pi) {
+  const [, org, swimlane] = pi.getSessionName()?.match(/^(.+) · (.+)$/) ?? [];
+  if (!org) return;
+  const local = join(projects, org, "local");
+  const notes = notesPath(local, swimlane);
+  if (!existsSync(notes)) return;
+  return { org, swimlane, notes, watercooler: join(local, "watercooler.md") };
+}
+
+// Each channel the manager follows, with the tag its own lines carry there.
+function channels({ org, swimlane, watercooler }): [string, string][] {
+  return [
+    [watercooler, `[${swimlane}]`],
+    [allHands, `[${org}/${swimlane}]`],
+  ];
+}
+
+function lineCounts(files: [string, string][]): Record<string, number> {
+  return Object.fromEntries(
+    files.map(([file]) => [file, existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0]),
+  );
 }
 
 // Swimlanes are the names of an org's notes files, local/lead-notes-<swimlane>.md.
