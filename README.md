@@ -26,8 +26,7 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
-| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only where a brain bank exists, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for its repo |
-| `shepherd` | nothing: shepherd is retired, its code kept (see [shepherd](#shepherd-retired)) |
+| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only where a brain bank exists, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for one swimlane |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `keyboard` | nothing: `bash keyboard/build` builds QMK firmware for my Keychron K3 Max (ANSI, white backlight) from Keychron's QMK fork, with home row mods on the Mac layer (`keyboard/k3_max`). Needs nix. Flash the `.bin` it prints with [Keychron Launcher](https://launcher.keychron.com) |
@@ -83,16 +82,6 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
   Apple events and reports the rows as tokens on workspace 1 that expire after 5s, so they
   disappear when Spotify stops. It caches the current track's details in
   `~/.local/state/herdr-now-playing`.
-
-## shepherd (retired)
-
-shepherd was a chief of staff for the agents in herdr: one omp agent that handed work to
-the others and reported back. I retired it on 2026-12-11 for one long-lived lead per
-project, each in its own herdr tab, that I talk to directly. Its code, tests and role
-(`shepherd/AGENTS.md`) stay in `shepherd/`, but nothing installs or runs it: no `prefix+a`,
-no `shepherd tick`, no herdr plugin, and `./install` skips the folder (its installer is
-`shepherd/install.retired`). Its memory, `~/.local/share/shepherd/MEMORY.md`, stays on
-this machine. The commit that retired it says how to bring it back.
 
 ## brain backup
 

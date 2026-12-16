@@ -1,7 +1,8 @@
-// /hire makes this session a middle manager: one long-lived agent per repo in an org, in its
-// own herdr tab. An org is one piece of work across repos, kept as a brain bank project folder.
-// It lists the active ones, first those this repo already has notes in or whose README names it,
-// plus "New org"; names the session "<org> · <repo>" for herdr's sidebar; makes the manager's
+// /hire makes this session a middle manager: a long-lived agent that owns one swimlane (e.g.
+// code-review) in an org and can act in any repo, in its own herdr tab. An org is one piece of
+// work across repos, kept as a brain bank project folder. It lists the active ones, first those
+// whose README names this repo or that have notes named after it, plus "New org"; then the org's
+// swimlanes plus "New swimlane"; names the session "<org> · <swimlane>" for herdr's sidebar; makes the manager's
 // notes file and the org's watercooler (the shared log where its managers gossip); then sends the
 // brief, which also points at botco's all-hands (the one channel every org's managers share). The
 // rules and all-hands live in botco's local folder, which only the work Mac's bank has; elsewhere
@@ -17,6 +18,7 @@ const projects = join(bank, "projects/generic");
 const rules = join(projects, "botco/local/lead-rules.md");
 const allHands = join(projects, "botco/local/all-hands.md");
 const newOrg = "New org";
+const newSwimlane = "New swimlane";
 
 function git(cwd: string, ...args: string[]): string | undefined {
   const result = Bun.spawnSync(["git", "-C", cwd, ...args]);
@@ -25,7 +27,7 @@ function git(cwd: string, ...args: string[]): string | undefined {
 
 export default function (pi) {
   pi.registerCommand("hire", {
-    description: "Hire this session as an org's middle manager for its repo",
+    description: "Hire this session as an org's middle manager for one swimlane",
     handler: async (_args, ctx) => {
       const top = git(ctx.cwd, "rev-parse", "--show-toplevel") ?? ctx.cwd;
       // Org READMEs name repos as owner/name, e.g. Shopify/clickhouse-platform.
@@ -47,7 +49,7 @@ export default function (pi) {
           (existsSync(readme) && readFileSync(readme, "utf8").includes(slug));
         (ours ? first : rest).push({ label, description });
       }
-      const choice = await ctx.ui.select(`Hire this session as ${repo}'s middle manager in`, [
+      const choice = await ctx.ui.select(`Hire this session as a middle manager in`, [
         ...first,
         ...rest,
         { label: newOrg, description: "a new project folder in the brain bank" },
@@ -78,7 +80,21 @@ export default function (pi) {
 
       const local = join(dir, "local");
       mkdirSync(local, { recursive: true });
-      const notes = join(local, `lead-notes-${repo}.md`);
+      // Swimlanes are the names of the org's notes files, lead-notes-<swimlane>.md.
+      const lanes = readdirSync(local).flatMap(file => file.match(/^lead-notes-(.+)\.md$/)?.[1] ?? []);
+      let swimlane = await ctx.ui.select(`Swimlane in ${org}`, [
+        ...lanes.map(label => ({ label, description: "rehire this swimlane's manager" })),
+        { label: newSwimlane, description: "e.g. code-review" },
+      ]);
+      if (!swimlane) return;
+      if (swimlane === newSwimlane) {
+        const name = (await ctx.ui.input("New swimlane name", "kebab-case, e.g. code-review"))?.trim();
+        if (!name) return;
+        if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return ctx.ui.notify(`"${name}" isn't kebab-case; not hired`, "warning");
+        swimlane = name;
+      }
+
+      const notes = join(local, `lead-notes-${swimlane}.md`);
       const watercooler = join(local, "watercooler.md");
       const notesExisted = existsSync(notes);
       const hasRules = existsSync(rules);
@@ -87,11 +103,11 @@ export default function (pi) {
         writeFileSync(
           notes,
           [
-            `# Middle manager notes: ${repo} in ${org}`,
+            `# Middle manager notes: ${swimlane} in ${org}`,
             "",
             `Hired ${new Date().toLocaleDateString("en-CA")} with /hire. Working notes, not a document: short and current. Read this first after a restart.`,
             "",
-            `- Repo: ${top}`,
+            `- Swimlane: ${swimlane}. Hired from ${top}`,
             ...(hasRules ? [`- Rules: ${rules}`] : []),
             `- Watercooler: ${watercooler}`,
             ...(hasAllHands ? [`- All-hands: ${allHands}`] : []),
@@ -113,8 +129,8 @@ export default function (pi) {
           [
             `# Watercooler: ${org}`,
             "",
-            "Where this org's middle managers gossip: one line per thing another repo's manager should know, newest at the bottom.",
-            "Format: `YYYY-MM-DD HH:MM [repo] what happened, and what it means for the others`.",
+            "Where this org's middle managers gossip: one line per thing another swimlane's manager should know, newest at the bottom.",
+            "Format: `YYYY-MM-DD HH:MM [swimlane] what happened, and what it means for the others`.",
             "",
           ].join("\n"),
         );
@@ -130,10 +146,10 @@ export default function (pi) {
         ...(hasAllHands ? [`All-hands, ${allHands}: botco's company-wide channel, which every org's managers share.`] : []),
       ];
 
-      await pi.setSessionName(`${org} · ${repo}`);
+      await pi.setSessionName(`${org} · ${swimlane}`);
       await pi.sendUserMessage(
         [
-          `You've been hired as the middle manager for ${repo} in org ${org}: one long-lived agent per repo in the org, each in its own herdr tab. Jeremy talks to you directly here.`,
+          `You've been hired as the middle manager for the ${swimlane} swimlane in org ${org}, from ${top}. Each manager in the org owns one swimlane, not a repo, and can act in any repo; stay in yours. Each has its own herdr tab, and Jeremy talks to you directly here.`,
           "",
           "Read these now:",
           ...reading.map((step, i) => `${i + 1}. ${step}`),
@@ -144,7 +160,7 @@ export default function (pi) {
               ]
             : []),
           "",
-          "Then reply in at most three lines: what you know about the org, your repo's part in it, and what you are waiting for.",
+          "Then reply in at most three lines: what you know about the org, your swimlane in it, and what you are waiting for.",
         ].join("\n"),
       );
     },
