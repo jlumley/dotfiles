@@ -1,9 +1,9 @@
 // /hire makes this session a middle manager: a long-lived agent that owns one swimlane (e.g.
 // code-review) in an org and can act in any repo, in its own herdr tab. An org is one piece of
-// work across repos, kept as a brain bank project folder; its managers gossip in its watercooler,
-// and every org's managers share botco's all-hands. botco's rules and all-hands live only in the
-// work Mac's bank; elsewhere the brief leaves them out. Notes files keep the lead-notes-*.md name
-// that the bank routine reads.
+// work across repos, kept as a brain bank project folder; its watercooler is the org's audit log
+// and how its managers talk, and every org's managers share botco's all-hands. botco's rules and
+// all-hands live only in the work Mac's bank; elsewhere the brief leaves them out. Notes files keep
+// the lead-notes-*.md name that the bank routine reads.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -127,8 +127,12 @@ function createOrg(ctx, org: string, dir: string): boolean {
 }
 
 async function pickSwimlane(ctx, org: string, local: string): Promise<string | undefined> {
+  const lanes = swimlanes(local);
   const choice = await ctx.ui.select(`Swimlane in ${org}`, [
-    ...swimlanes(local).map(label => ({ label, description: "rehire this swimlane's manager" })),
+    // An org starts with one manager, the lead, who hands short work to subagents.
+    ...(lanes.length
+      ? lanes.map(label => ({ label, description: "rehire this swimlane's manager" }))
+      : [{ label: "lead", description: "the org's first manager" }]),
     { label: newSwimlane, description: "e.g. code-review" },
   ]);
   return choice === newSwimlane ? askName(ctx, "New swimlane name", "code-review") : choice;
@@ -148,6 +152,10 @@ function brief(hire, notesExisted: boolean): string {
   ];
   return [
     `You've been hired as the middle manager for the ${swimlane} swimlane in org ${org}, from ${top}. Each manager in the org owns one swimlane, not a repo, and can act in any repo; stay in yours. Each has its own herdr tab, and Jeremy talks to you directly here.`,
+    "",
+    "Hand short, parallel work (one task per CVE, repo or question) to subagents and collect what they find in your notes. When part of the work waits long on people, has its own repo and checks, and is something Jeremy would want to talk to directly, suggest he /hire another swimlane for it instead of carrying it yourself.",
+    "",
+    `Post to the watercooler regularly, even if you're the org's only manager: what you're doing, what you plan next, and what you finished or decided. It's the org's audit log as well as how its managers talk.`,
     "",
     "Read these now:",
     ...reading.map((step, i) => `${i + 1}. ${step}`),
@@ -188,8 +196,8 @@ function watercoolerTemplate(org: string): string {
   return [
     `# Watercooler: ${org}`,
     "",
-    "Where this org's middle managers gossip: one line per thing another swimlane's manager should know, newest at the bottom.",
-    "Format: `YYYY-MM-DD HH:MM [swimlane] what happened, and what it means for the others`.",
+    "The org's audit log and how its middle managers talk: every manager posts what it's doing, what it plans next, and what it finished or decided, newest at the bottom.",
+    "Format: `YYYY-MM-DD HH:MM [swimlane] what happened or what's next, and what it means for the others`.",
     "",
   ].join("\n");
 }
