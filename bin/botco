@@ -5,7 +5,7 @@
 # that same session in a new tab. `restart` (to load new extension code) and `archive` wait until
 # stopping it loses nothing: the agent idle, no background job of this run still going, and nothing
 # typed in its input box lost. `hire` starts a new manager, in a new org if need be. With no
-# arguments in a terminal it is a picker (fzf) for all of these.
+# arguments in a terminal it is a picker (fzf, with vim keys) for all of these.
 set -euo pipefail
 
 personal=$HOME/.brain/memory-bank/personal
@@ -14,9 +14,9 @@ sessions=$HOME/.omp/agent/sessions
 
 usage() {
   cat <<'EOF'
-usage: botco                        pick a manager (fzf): enter goes to its tab, reopening it if
-                                    closed; ctrl-r restarts it; ctrl-x archives it. The first row
-                                    hires a new one. Not in a terminal, the same as botco list
+usage: botco                        pick a manager (fzf, vim keys): j/k move, enter or l goes to
+                                    its tab (reopening it if closed), o hires, r restarts, d
+                                    archives, / searches, q quits. Not in a terminal: botco list
        botco list                   every manager, newest first: its herdr tab, or closed
        botco open <name>            reopen a closed manager in a new herdr tab, on its own session
        botco restart <name>         restart a running manager in place, once that loses nothing
@@ -88,47 +88,81 @@ list() {
   rows | cut -f2-
 }
 
-# The picker. Enter goes to the manager's tab (reopening it first if closed), ctrl-r restarts it,
-# ctrl-x archives it; the first row hires a new manager.
+# fzf with vim keys. It opens in normal mode: j/k move, g/G go to the first/last row, q backs out,
+# esc clears a search. / searches; enter or esc goes back to normal mode (esc also clears the
+# search). fzf drops query changes made while its input is hidden or from a transform, so esc
+# shows the input for a moment to clear it.
+# $1 lists the caller's own letter keys, freed while searching; $2 is what enter does in normal
+# mode. The rest are fzf options.
+vimfzf() {
+  local keys="j,k,g,G,q,/${1:+,$1}" enter=$2
+  shift 2
+  fzf --no-input --exact --no-sort --reverse --delimiter '\t' --with-nth 2 \
+    --bind "j:down,k:up,g:first,G:last,q:abort,/:show-input+unbind($keys)" \
+    --bind "enter:transform:[ \"\$FZF_INPUT_STATE\" = enabled ] && echo 'hide-input+rebind($keys)' || echo '$enter'" \
+    --bind "esc:show-input+clear-query+hide-input+rebind($keys)" \
+    "$@"
+}
+
+# Like vim after :!cmd, waits for a key before the list comes back.
+pause() {
+  read -r -s -n 1 -p $'\nPress any key to go back to the list' || true
+  echo
+}
+
+# The picker, in vim keys (vimfzf): enter or l goes to a manager's tab, reopening it first if it
+# is closed, o hires a new one, r restarts it, d archives it. It stays open after a restart, an
+# archive or a hire you back out of, and closes once it has taken you to a tab.
 tui() {
-  local picked key name
-  picked=$({ printf '+new\t+ hire a new manager\n'; rows; } |
-    fzf --delimiter '\t' --with-nth 2 --no-sort --reverse --prompt 'botco> ' \
-      --header 'enter: go to its tab (reopens it if closed) · ctrl-r: restart · ctrl-x: archive · esc: quit' \
-      --expect ctrl-r,ctrl-x) || return 0
-  key=$(sed -n 1p <<<"$picked")
-  name=$(sed -n 2p <<<"$picked" | cut -f1)
-  case $name:$key in
-    :*) ;;
-    +new:) tui_hire ;;
-    +new:*) ;;
-    *:ctrl-r) restart "$name" ;;
-    *:ctrl-x) archive "$name" ;;
-    *) go "$name" ;;
-  esac
+  local all picked action name pos=1 count rc
+  while true; do
+    all=$(rows)
+    count=$(grep -c . <<<"$all" || true)
+    [ "$pos" -le "$count" ] || pos=$((count > 0 ? count : 1))
+    picked=$(vimfzf l,o,r,d 'print(go)+accept' \
+      --header 'j/k move · enter go to its tab · o hire · r restart · d archive · / search · q quit' \
+      --bind 'l:print(go)+accept,o:print(hire)+accept,r:print(restart)+accept,d:print(archive)+accept' \
+      --bind "load:pos($pos)" <<<"$all") || true
+    action=$(sed -n 1p <<<"$picked")
+    name=$(sed -n 2p <<<"$picked" | cut -f1)
+    [ -z "$name" ] || pos=$(cut -f1 <<<"$all" | grep -n -x -F -- "$name" | cut -d: -f1)
+    case $action in
+      go) go "$name"; return ;;
+      hire)
+        if (tui_hire); then return; else rc=$?; fi
+        [ "$rc" -eq 10 ] || pause
+        ;;
+      restart | archive)
+        [ -n "$name" ] || continue
+        ("$action" "$name") || true
+        pause
+        ;;
+      *) return 0 ;;
+    esac
+  done
 }
 
 # Picks an active org or a new one, asks for the swimlane, then hires and goes to the new tab.
+# Backing out returns 10.
 tui_hire() {
   local org swimlane lanes
   org=$({
     printf '+new\t+ new org\n'
     perl -ne 'print "$2\t$2  ($1)\n" if m{^- (.+?) - projects/generic/(\S+)}' "$personal/core/activeProjects.md"
-  } | fzf --delimiter '\t' --with-nth 2 --no-sort --reverse --prompt 'org> ' \
-    --header 'enter: hire a manager in this org · esc: back out' | cut -f1) || return 0
-  [ -n "$org" ] || return 0
+  } | vimfzf '' accept --header 'j/k move · enter hire a manager in this org · / search · q back' | cut -f1) || true
+  [ -n "$org" ] || return 10
   if [ "$org" = +new ]; then
-    read -r -p "New org name (kebab-case, e.g. bp-done-rollout): " org
-    [ -n "$org" ] || return 0
+    read -r -p "New org name (kebab-case, e.g. bp-done-rollout; empty to go back): " org
+    [ -n "$org" ] || return 10
   fi
   lanes=$(swimlanes_of "$bank/$org/local" | paste -sd ',' - | sed 's/,/, /g')
   if [ -n "$lanes" ]; then
-    read -r -p "Swimlane in $org (it has: $lanes), kebab-case: " swimlane
+    read -r -p "Swimlane in $org (it has: $lanes), kebab-case; empty to go back: " swimlane
   else
     read -r -p "Swimlane in $org, kebab-case [lead]: " swimlane
     swimlane=${swimlane:-lead}
   fi
-  [ -n "$swimlane" ] || return 0
+  [ -n "$swimlane" ] || return 10
   hire "$org" "$swimlane"
   go "$org · $swimlane"
 }
@@ -136,7 +170,7 @@ tui_hire() {
 # Focuses the manager's tab, reopening it first if it is closed.
 go() {
   local name file cwd at pane
-  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1") || exit 1
   [ -n "$(pane_of "$file")" ] || open "$name"
   pane=$(pane_of "$file")
   herdr tab focus "$(herdr pane get "$pane" | jq -r .result.pane.tab_id)" >/dev/null
@@ -166,7 +200,7 @@ wait_ready() {
 
 open() {
   local name file cwd at pane
-  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1") || exit 1
   pane=$(pane_of "$file")
   [ -z "$pane" ] || { echo "$name is already running (pane $pane)"; return 0; }
   pane=$(new_tab "$cwd" "$name")
@@ -288,7 +322,7 @@ stop_quietly() {
 
 restart() {
   local name file cwd at pane
-  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1") || exit 1
   pane=$(pane_of "$file")
   [ -n "$pane" ] || die "$name isn't running; reopen it with: botco open \"$1\""
   stop_quietly "$name" "$pane" "$file" yes
@@ -322,7 +356,7 @@ stash() {
 # org goes too (archive_org). Asks first when run in a terminal.
 archive() {
   local name file cwd at pane org swimlane dir others answer when dest hint
-  IFS=$'\t' read -r name file cwd at < <(find_manager "$1")
+  IFS=$'\t' read -r name file cwd at < <(find_manager "$1") || exit 1
   org=${name% · *}
   swimlane=${name##* · }
   dir=$bank/$org/local
