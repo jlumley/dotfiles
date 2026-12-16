@@ -43,6 +43,8 @@ command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"
 
 alias gd='git diff'   # the one Oh My Zsh git alias in use
 alias vim="nvim"
+alias k="kubectl"
+alias o="omp"
 
 # Route claude through devx (work laptop only)
 if command -v devx >/dev/null 2>&1; then
