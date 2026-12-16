@@ -39,10 +39,11 @@ function deliver(request: object): Promise<void> {
   return promise;
 }
 
-// The last reply of a finished run asks Jeremy for something.
+// The last reply asks Jeremy for something, and he hasn't answered it yet.
 export function needsYou(messages): boolean {
-  const reply = messages?.findLast(message => message.role === "assistant");
-  const content = reply?.content;
+  const last = messages?.findLast(message => message.role === "assistant" || message.role === "user");
+  if (last?.role !== "assistant") return false;
+  const content = last.content;
   const text = typeof content === "string" ? content : (content ?? []).map(block => (block.type === "text" ? block.text : "")).join("\n");
   return /waiting on you/i.test(text);
 }
@@ -90,8 +91,14 @@ export default function (pi) {
     check();
   }
 
-  pi.on("session_start", (_event, ctx) => activate(ctx));
-  pi.on("session_switch", (_event, ctx) => activate(ctx));
+  // A resumed or switched-to session shows the marker its last reply left, before any new run.
+  function open(ctx) {
+    const messages = ctx?.sessionManager?.getBranch().flatMap(entry => (entry.type === "message" ? [entry.message] : []));
+    needs = needsYou(messages) ? "needs you" : null;
+    activate(ctx);
+  }
+  pi.on("session_start", (_event, ctx) => open(ctx));
+  pi.on("session_switch", (_event, ctx) => open(ctx));
   pi.on("agent_start", (_event, ctx) => {
     needs = null;
     activate(ctx);
