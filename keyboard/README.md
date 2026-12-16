@@ -27,7 +27,7 @@ My keyboards' keymaps, kept together so they can be compared and kept alike. The
 
 ## Home row mods
 
-Both boards: A Gui, S Alt, D Ctrl, F Shift on the left, mirrored on J K L ; (or ' on the Corne). The K3 has them on its Mac layer only.
+All three: A Gui, S Alt, D Ctrl, F Shift on the left, mirrored on J K L and ; (' on both Cornes). The K3 has them on its Mac layer only.
 
 Timing (`k3_max/config.h`, copied from the Corne): a key becomes a mod only after 200 ms (`TAPPING_TERM 200`), tapping another key inside that time doesn't make it a mod early (no permissive hold), and tap-then-hold gives the mod, not a repeating letter (`QUICK_TAP_TERM 0`).
 
