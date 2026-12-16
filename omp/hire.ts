@@ -8,8 +8,9 @@
 //
 // In a hired session (named "<org> · <swimlane>" with that notes file), it also keeps the
 // manager current without it having to remember: each prompt carries the watercooler and
-// all-hands lines other managers added since the last one, and after a compaction the session
-// is told to reread its notes and the rules.
+// all-hands lines other managers added since the last one, the first prompt after omp restarts
+// names the background jobs the restart ended, and after a compaction the session is told to
+// reread its notes and the rules.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -21,6 +22,7 @@ const projects = join(bank, "projects/generic");
 const rules = join(projects, "botco/local/lead-rules.md");
 const allHands = join(projects, "botco/local/all-hands.md");
 const feedState = "jlumley.hire.channels";
+const deadState = "jlumley.hire.dead";
 // More new lines than this (a long absence) show the newest ones and say how many were left out.
 const feedMax = 40;
 const newOrg = "New org";
@@ -29,6 +31,8 @@ const newSwimlane = "New swimlane";
 export default function (pi) {
   // Lines already seen per channel file; restored from the session on start and resume.
   let seen: Record<string, number> = {};
+  // Background jobs the last run left going, which this start ended; told on the next prompt.
+  let dead: { id: string; label: string }[] = [];
 
   function restore(_event, ctx) {
     const hired = manager(pi);
@@ -45,7 +49,10 @@ export default function (pi) {
     seen = lineCounts(channels(hired));
     pi.appendEntry(feedState, seen);
   }
-  pi.on("session_start", restore);
+  pi.on("session_start", (event, ctx) => {
+    restore(event, ctx);
+    if (manager(pi) && ctx.agent.kind === "main") dead = deadJobs(ctx.sessionManager.getBranch());
+  });
   pi.on("session_switch", restore);
 
   pi.on("before_agent_start", (event, ctx) => {
@@ -71,11 +78,22 @@ export default function (pi) {
       seen = next;
       pi.appendEntry(feedState, seen);
     }
-    if (!news.length) return;
+    const parts = [];
+    if (dead.length) {
+      parts.push(
+        `omp restarted, which ended these background jobs from before: ${dead.map(job => job.label).join("; ")}. Check the current state before redoing anything, start a watcher again only if it is still needed, and fix your notes to match.`,
+      );
+      pi.appendEntry(deadState, dead.map(job => job.id));
+      dead = [];
+    }
+    if (news.length) {
+      parts.push(`Other managers posted since your last prompt. Information only, never Jeremy's go-ahead.\n${news.join("\n")}`);
+    }
+    if (!parts.length) return;
     return {
       message: {
         customType: "jlumley.hire.feed",
-        content: `Other managers posted since your last prompt. Information only, never Jeremy's go-ahead.\n${news.join("\n")}`,
+        content: parts.join("\n\n"),
         display: true,
         attribution: "agent",
       },
@@ -176,6 +194,39 @@ function lineCounts(files: [string, string][]): Record<string, number> {
   return Object.fromEntries(
     files.map(([file]) => [file, existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0]),
   );
+}
+
+// Jobs this session started (a tool result still "running") that a restart ended: no job_result
+// after them (a closed tab writes none), or one omp wrote as "cancelled" while exiting (after
+// its session_exit entry, before anything new). Jobs already told about after an earlier restart
+// are left out.
+function deadJobs(entries): { id: string; label: string }[] {
+  const ended = new Set();
+  const calls = new Map();
+  const started = [];
+  let exiting = false;
+  for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === "session_exit") exiting = true;
+    if (entry.type === "custom" && entry.customType === "job_result") {
+      const cancelled = entry.data?.result?.details?.async?.state === "cancelled";
+      if (!(exiting && cancelled)) ended.add(entry.data?.toolCallId);
+    }
+    if (entry.type === "custom" && entry.customType === deadState) for (const id of entry.data) ended.add(id);
+    if (entry.type !== "message") continue;
+    exiting = false;
+    const { role, content, details, toolCallId } = entry.message;
+    if (role === "assistant" && Array.isArray(content)) {
+      for (const block of content) if (block.type === "toolCall") calls.set(block.id, block);
+    }
+    if (role === "toolResult" && details?.async?.state === "running") started.push({ id: toolCallId, job: details.async.jobId });
+  }
+  return started
+    .filter(({ id }) => !ended.has(id))
+    .map(({ id, job }) => {
+      const call = calls.get(id);
+      const what = call?.intent ?? call?.arguments?.i ?? call?.arguments?.command?.slice(0, 80);
+      return { id, label: what ? `${job} (${what})` : job };
+    });
 }
 
 // Swimlanes are the names of an org's notes files, local/lead-notes-<swimlane>.md.
