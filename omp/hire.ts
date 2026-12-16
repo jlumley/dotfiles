@@ -3,8 +3,9 @@
 // It lists the active ones, first those this repo already has notes in or whose README names it,
 // plus "New org"; names the session "<org> · <repo>" for herdr's sidebar; makes the manager's
 // notes file and the org's watercooler (the shared log where its managers gossip); then sends the
-// brief. The rules live in lead-rules.md, which only the work Mac's bank has; elsewhere the brief
-// leaves that step out. Notes files keep the lead-notes-*.md name that the bank routine reads.
+// brief, which also points at botco's all-hands (the one channel every org's managers share). The
+// rules and all-hands live in botco's local folder, which only the work Mac's bank has; elsewhere
+// the brief leaves those steps out. Notes files keep the lead-notes-*.md name that the bank routine reads.
 // @ts-nocheck
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +14,8 @@ import { basename, join } from "node:path";
 
 const bank = join(homedir(), ".brain/memory-bank/personal");
 const projects = join(bank, "projects/generic");
-const rules = join(projects, "shepherd/local/lead-rules.md");
+const rules = join(projects, "botco/local/lead-rules.md");
+const allHands = join(projects, "botco/local/all-hands.md");
 const newOrg = "New org";
 
 function git(cwd: string, ...args: string[]): string | undefined {
@@ -80,6 +82,7 @@ export default function (pi) {
       const watercooler = join(local, "watercooler.md");
       const notesExisted = existsSync(notes);
       const hasRules = existsSync(rules);
+      const hasAllHands = existsSync(allHands);
       if (!notesExisted) {
         writeFileSync(
           notes,
@@ -91,6 +94,7 @@ export default function (pi) {
             `- Repo: ${top}`,
             ...(hasRules ? [`- Rules: ${rules}`] : []),
             `- Watercooler: ${watercooler}`,
+            ...(hasAllHands ? [`- All-hands: ${allHands}`] : []),
             "",
             "## Working on",
             "",
@@ -119,10 +123,11 @@ export default function (pi) {
         .filter(file => /^lead-notes-.+\.md$/.test(file) && file !== basename(notes))
         .map(file => join(local, file));
       const reading = [
-        ...(hasRules ? [`${rules}: how Jeremy wants you to work, including "Middle managers and the watercooler".`] : []),
+        ...(hasRules ? [`${rules}: how Jeremy wants you to work, including "Middle managers, the watercooler and all-hands".`] : []),
         `Your notes file, ${notes}${notesExisted ? "" : " (new: fill it in as you go)"}. Keep it current after every task, and read it first after a restart.`,
         `The org's README: ${join(dir, "README.md")}.`,
         `The watercooler, ${watercooler}, and the other middle managers' notes: ${peers.join(", ") || "none yet"}.`,
+        ...(hasAllHands ? [`All-hands, ${allHands}: botco's company-wide channel, which every org's managers share.`] : []),
       ];
 
       await pi.setSessionName(`${org} · ${repo}`);
