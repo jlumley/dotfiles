@@ -124,14 +124,16 @@ export default function (pi) {
   });
 
   pi.registerCommand("hire", {
-    description: "Hire this session as an org's middle manager for one swimlane",
-    handler: async (_args, ctx) => {
+    description: "Hire this session as an org's middle manager for one swimlane (/hire [org] [swimlane])",
+    handler: async (args, ctx) => {
       const top = git(ctx.cwd, "rev-parse", "--show-toplevel") ?? ctx.cwd;
       // owner/name from origin, as org READMEs write it (e.g. Shopify/clickhouse-platform), so a
       // worktree matches its repo, not its folder; the folder name when there is no origin.
       const slug = git(top, "remote", "get-url", "origin")?.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/)?.[1] ?? basename(top);
 
-      const org = await pickOrg(ctx, slug);
+      // Names given after /hire (botco passes both) skip the pickers.
+      const [orgArg, laneArg] = (args ?? "").trim().split(/\s+/).filter(Boolean);
+      const org = orgArg ? kebab(ctx, orgArg) : await pickOrg(ctx, slug);
       if (!org) return;
       const dir = join(projects, org);
       // Typing the name of a folder that exists joins it, active or not.
@@ -140,7 +142,7 @@ export default function (pi) {
 
       const local = join(dir, "local");
       mkdirSync(local, { recursive: true });
-      const swimlane = await pickSwimlane(ctx, org, local);
+      const swimlane = laneArg ? kebab(ctx, laneArg) : await pickSwimlane(ctx, org, local);
       if (!swimlane) return;
 
       const hire = {
@@ -240,7 +242,10 @@ function notesPath(local: string, swimlane: string): string {
 
 async function askName(ctx, title: string, example: string): Promise<string | undefined> {
   const name = (await ctx.ui.input(title, `kebab-case, e.g. ${example}`))?.trim();
-  if (!name) return;
+  return name ? kebab(ctx, name) : undefined;
+}
+
+function kebab(ctx, name: string): string | undefined {
   if (/^[a-z0-9][a-z0-9-]*$/.test(name)) return name;
   ctx.ui.notify(`"${name}" isn't kebab-case; not hired`, "warning");
 }
