@@ -1,11 +1,12 @@
 # Keyboards
 
-Firmware for my two QMK keyboards. Both build with nix on macOS; nothing here installs anything.
+My keyboards' keymaps, kept together so they can be compared and kept alike. The two QMK boards build with nix on macOS; nothing here installs anything.
 
 | Keyboard | What it runs | Build | Keymap |
 |---|---|---|---|
 | Keychron K3 Max (ANSI, white backlight, USB `3434:0A38`) | Keychron's stock layout plus home row mods on the Mac layer | `bash keyboard/build` | `k3_max/` |
 | Corne (foostan crkbd rev1, hand-built, ATmega32U4, 3x5 + 3 thumbs used) | Miryoku, QWERTY letters, vi-style nav | `bash keyboard/build-corne` | `corne/keymap.md` |
+| Eyelash Corne (wireless, ZMK, 3x6 + 3 thumbs, encoder) | Miryoku-style layers, QWERTY, GACS home row mods (`tap-preferred`, 200 ms) | GitHub Actions in github.com/jlumley/wireless-corne | `eyelash_corne/` |
 
 ## Files
 
@@ -19,6 +20,10 @@ Firmware for my two QMK keyboards. Both build with nix on macOS; nothing here in
   - `base-tap-and-hold.json`, `layers.json`: each key tapped and held, and the nav, mouse and num layers (`mapping-test.html`).
   - `serve.py`: serves both pages on http://127.0.0.1:8765 and saves their results next to itself.
 - `build`, `build-corne`: the build scripts. Sources are cloned into `~/.cache/keychron-qmk` and `~/.cache/miryoku-qmk`.
+- `eyelash_corne/`: copy of my Eyelash Corne config from github.com/jlumley/wireless-corne (commit c90f5aa, 2025-05-03), which is where its firmware is built. I don't like this config, so it's kept for comparison, not as a reference.
+  - `eyelash_corne.keymap`, `eyelash_corne.conf`: the ZMK keymap and settings. `eyelash_corne.json`: its physical layout.
+  - `west.yml`, `build.yaml`: the ZMK version, board and display modules, and the builds.
+  - `keymap-drawer/`: a drawing of every layer (`eyelash_corne.svg`) and its source.
 
 ## Home row mods
 
@@ -41,4 +46,4 @@ Its original source was lost, and the bootloader refuses to read the flash (Atme
 
 Timings from the drills: holds turned into Shift at a median of 202 ms; a key tapped inside a short F press typed both letters (no permissive hold); tap-then-hold gave Shift.
 
-My older wireless Corne config (ZMK, github.com/jlumley/wireless-corne) is not this keyboard and isn't used.
+The Eyelash Corne is a different keyboard: wireless, ZMK, with its config in `eyelash_corne/`.
