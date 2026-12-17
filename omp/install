@@ -20,8 +20,8 @@ link omp/AGENTS.md "$HOME/.omp/agent/AGENTS.md"
 # RULES.md holds the hard rules; unlike AGENTS.md, subagents get it too.
 link omp/RULES.md "$HOME/.omp/agent/RULES.md"
 link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
-# guard.ts asks before bash runs a destructive command (recursive rm, force push, hard reset).
-link omp/guard.ts "$HOME/.omp/agent/hooks/pre/guard.ts"
+# guard.ts is gone; drop the link an earlier install made there. A real file is left alone.
+[ -L "$HOME/.omp/agent/hooks/pre/guard.ts" ] && rm "$HOME/.omp/agent/hooks/pre/guard.ts"
 # vibe-on-start.ts is gone; drop the link an earlier install made there. A real file is left alone.
 [ -L "$HOME/.omp/agent/extensions/vibe-on-start.ts" ] && rm "$HOME/.omp/agent/extensions/vibe-on-start.ts"
 # hire.ts is gone with botco; drop the link an earlier install made there. A real file is left alone.
