@@ -52,15 +52,6 @@ if command -v devx >/dev/null 2>&1; then
   alias bb='devx shop-bb-fy'
 fi
 
-# herdr: Ctrl-h/j/k/l moves to the neighbouring pane (Neovim does the same at its split edges)
-if [[ $HERDR_ENV == 1 ]]; then
-  for key dir in h left j down k up l right; do
-    eval "_herdr_focus_$dir() { herdr pane focus --current --direction $dir >/dev/null 2>&1 }"
-    zle -N _herdr_focus_$dir
-    bindkey "^$key" _herdr_focus_$dir
-  done
-fi
-
 # Personal bin on PATH (t, etc.)
 export PATH="$HOME/.local/bin:$PATH"
 
