@@ -4,11 +4,12 @@
 # a quarter), with core/impactLog.md kept current. launchd runs this every hour, on the hour
 # (com.jlumley.brain-routine.plist). A run with a day to write takes three steps:
 #   1. the bank's skills/bank-routine/fetch gathers the day's evidence into one file: git, gh,
-#      quick curl, and meetings, mail and Slack through the Tool Gateway;
+#      quick curl, and meetings, mail and Slack through the Tool Gateway; this script saves it
+#      in the bank as history/daily/YYYY-MM/DATE-evidence.md, DMs and mail included;
 #   2. omp writes the notes from that file, following the bank's skills/bank-routine/SKILL.md,
 #      with read, write and edit as its only built-in tools and no MCP servers (not
 #      --no-tools: that also drops the extension that provides the AI Proxy models);
-#   3. this script commits what omp wrote, signed, and checks it.
+#   3. this script commits the evidence and what omp wrote, signed, and checks it.
 #
 # - A day is done when its notes (its daily note, and the weekly, monthly or quarterly note
 #   it ends) were committed after the day was over; until then a note is a draft, because
@@ -147,13 +148,15 @@ trap 'rm -rf "$work"' EXIT
 evidence=$work/evidence-$day.md
 caffeinate -s timeout 5m "$fetch" "$day" "${notes[@]}" >"$evidence" || fail "fetch exited $?"
 log "fetched the evidence for $day in $(($(date +%s) - began))s: $(wc -c <"$evidence" | tr -d ' ') bytes"
+saved=history/daily/${day%-*}/$day-evidence.md # the bank's copy, committed with the notes
+mkdir -p "${saved%/*}" && cp "$evidence" "$saved" || fail "could not save the evidence as $saved"
 caffeinate -s timeout -k 1m 25m omp -p --model @general --thinking medium --max-time 20m \
   --only-mcp=none --no-lsp --tools read,write,edit --no-skills --no-rules --no-context-files --no-title \
   --append-system-prompt "$procedure" "@$evidence" "$prompt"
 status=$?
 
-# Commit what omp changed: the notes, and the impact log when it is the routine's.
-files=("${notes[@]}")
+# Commit the evidence and what omp changed: the notes, and the impact log when it is the routine's.
+files=("$saved" "${notes[@]}")
 [ -n "$own_log" ] && files+=(core/impactLog.md)
 changed=() subject=
 for f in "${files[@]}"; do
@@ -167,7 +170,9 @@ for f in "${files[@]}"; do
   esac
 done
 if [ ${#changed[@]} != 0 ]; then
-  if [ -n "$subject" ]; then subject="Write $subject"; else subject="Update the impact log"; fi
+  if [ -n "$subject" ]; then subject="Write $subject"
+  elif [[ " ${changed[*]} " == *" core/impactLog.md "* ]]; then subject="Update the impact log"
+  else subject="Save the $day evidence"; fi
   git add -- "${changed[@]}"
   for attempt in 1 2; do
     [ $attempt = 1 ] || sleep 10

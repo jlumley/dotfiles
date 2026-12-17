@@ -106,10 +106,12 @@ the day's evidence into one file (git, `gh`, `quick curl`, and meetings, mail an
 through the Tool Gateway); `omp -p`, on the general model role (Sonnet, from
 `~/.omp/agent/config.local.yml`) with medium thinking, read, write and edit as its only
 built-in tools and no MCP servers, writes the notes from that file following the bank's
-`skills/bank-routine/SKILL.md`; then the routine commits them, signed. The guide says what
-goes in the daily note
-(`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly, monthly and quarterly notes and
-`core/impactLog.md`.
+`skills/bank-routine/SKILL.md`; then the routine commits them, signed, together with the
+evidence file, saved in the bank as `history/daily/<YYYY-MM>/<date>-evidence.md` (private
+Slack and mail text included, so it reaches the bank's Google Drive backup). The guide says
+what goes in the daily note (`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly,
+monthly and quarterly notes and `core/impactLog.md`, and has the notes link the bank's
+projects and days as `[[wikilinks]]` for the bank's Obsidian graph.
 
 - **When.** launchd runs it every hour, on the hour, or when the Mac next wakes if it was
   asleep (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake:
