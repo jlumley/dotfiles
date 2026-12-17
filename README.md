@@ -55,21 +55,21 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 
 ## How the pieces fit
 
-- **Parked: stock herdr for now.** `herdr/install` links neither `herdr/config.toml` nor the
-  botco plugin, so herdr runs on its defaults, and the botco PR watcher is disabled
-  (`launchctl disable gui/$(id -u)/com.jlumley.botco-watch`). Everything below about
-  botco, `prefix+space`, `prefix+t` and the hidden sidebar describes the parked setup;
-  with stock keys `ctrl+1..9` (workspace N) does nothing, the other kitty shortcuts still
-  match. To bring it back: uncomment the two blocks in `herdr/install`, run it, and
+- **herdr is close to stock.** `herdr/config.toml` (linked by `herdr/install`) only sets the
+  prefix to `ctrl+space`, asks for a name for each new workspace, and sets the Everforest
+  colours. The old custom config is parked in `herdr/config.parked.toml`; the botco plugin
+  isn't linked, and the botco PR watcher is disabled
+  (`launchctl disable gui/$(id -u)/com.jlumley.botco-watch`). Everything below about botco,
+  `prefix+space`, `prefix+t` and the hidden sidebar describes the parked setup. To bring it
+  back: copy `config.parked.toml` over `config.toml`, uncomment the plugin block in
+  `herdr/install`, run it, and
   `launchctl enable gui/$(id -u)/com.jlumley.botco-watch && bash botco/install`.
 - **kitty → herdr.** kitty windows open a plain login shell; run `herdr-attach` to get herdr.
-  kitty keeps only terminal-level shortcuts. Tabs, splits, scrollback and notifications live in herdr.
-- **kitty shortcuts type herdr's prefix.** `cmd+1..9` (tab N), `ctrl+1..9` (workspace N),
-  `cmd+t` (new tab) and `cmd+w` (close tab) send `ctrl+b` followed by a key. If you change
-  `keys.prefix` in `herdr/config.toml`, update those `send_text` lines in `kitty.conf` too.
-- **`ctrl+h/j/k/l` crosses herdr panes.** Neovim (`nvim/nvim/lua/keymaps.lua`) moves between
-  its splits and, at the edge, asks herdr to focus the next pane; zsh (`.zshrc`) does the
-  same at the prompt. Both only inside herdr (`HERDR_ENV=1`).
+  kitty keeps only terminal-level shortcuts and has none for herdr. Tabs, splits, scrollback
+  and notifications live in herdr.
+- **`ctrl+h/j/k/l` in Neovim crosses herdr panes.** Neovim (`nvim/nvim/lua/keymaps.lua`)
+  moves between its splits and, at the edge, asks herdr to focus the next pane. Only inside
+  herdr (`HERDR_ENV=1`).
 - **herdr's agent sidebar.** omp rows show `$task`, reported by
   `omp/herdr-omp-task.ts`: the omp session name without its emoji, and `$needs` in red
   ("needs you") while the session's last reply ends with a "Waiting on you" list. Other

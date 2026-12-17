@@ -1,14 +1,15 @@
 #!/bin/bash
 # Install herdr config. Run from the repo root, as ../install does.
 # herdr writes settings changes through the symlink, so they show up here as git changes.
-# Parked while trying stock herdr: config.toml (theme, keys, the t popup, prefix+space for
-# botco) and the botco plugin stay in this folder but aren't linked, so herdr runs on its
-# defaults. To bring them back, uncomment the two blocks below and run bash herdr/install.
+# config.toml is close to stock herdr: prefix ctrl+space, a name prompt for new workspaces,
+# and the Everforest colours. The old custom config (keys, the t popup, prefix+space for
+# botco) is parked in config.parked.toml, and the botco plugin isn't linked. To bring the
+# plugin back, uncomment its block below and run bash herdr/install.
 
-# target=$HOME/.config/herdr/config.toml
-# mkdir -p "$(dirname "$target")"
-# [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
-# ln -sf "$PWD/herdr/config.toml" "$target"
+target=$HOME/.config/herdr/config.toml
+mkdir -p "$(dirname "$target")"
+[ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
+ln -sf "$PWD/herdr/config.toml" "$target"
 
 # herdr/plugins/botco puts the agents waiting on Jeremy first in the Agent view. Linked in
 # place, so edits to it apply without reinstalling; linking again is harmless and enables
