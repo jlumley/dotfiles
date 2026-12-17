@@ -13,6 +13,8 @@ mkdir -p "$(dirname "$plist")"
 sed -e "s|@DOTFILES@|$PWD|g" -e "s|@HOME@|$HOME|g" "botco/$agent.plist" >"$plist"
 # Loaded here once; it is also loaded at every login. A changed plist takes effect at the
 # next login, or now with: launchctl bootout gui/$(id -u)/com.jlumley.botco-watch, then
-# bash botco/install.
+# bash botco/install. Off for now (launchctl disable gui/$(id -u)/com.jlumley.botco-watch),
+# which also keeps it from loading at login; launchctl enable turns it back on.
+launchctl print-disabled "gui/$(id -u)" | grep -q "\"$agent\" => disabled" && exit 0
 launchctl print "gui/$(id -u)/$agent" >/dev/null 2>&1 ||
   launchctl bootstrap "gui/$(id -u)" "$plist"
