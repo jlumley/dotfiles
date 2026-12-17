@@ -3,10 +3,6 @@
 # config.yml is omp's global settings; omp's own writes (/settings, omp config set) go
 # through the link, so they show up here as git changes.
 # herdr-omp-task.ts feeds the $task and $needs tokens used by herdr/config.toml's omp sidebar rows.
-# hire.ts adds /hire, which makes a session an org's middle manager for one swimlane, and
-# then feeds that manager new watercooler and all-hands lines, the jobs a restart ended, and a
-# reread after compactions. Its postman wakes an idle manager for lines addressed to it and
-# for events botco/watch.ts writes to its postbox.
 # everforest-kitty.json is kitty/everforest.conf's palette as an omp theme. It is not
 # named "everforest" because a built-in theme of the same name would win over this file.
 
@@ -28,17 +24,6 @@ link omp/herdr-omp-task.ts "$HOME/.omp/agent/extensions/herdr-omp-task.ts"
 link omp/guard.ts "$HOME/.omp/agent/hooks/pre/guard.ts"
 # vibe-on-start.ts is gone; drop the link an earlier install made there. A real file is left alone.
 [ -L "$HOME/.omp/agent/extensions/vibe-on-start.ts" ] && rm "$HOME/.omp/agent/extensions/vibe-on-start.ts"
-# /hire works in the brain bank, so it is only where one exists: both Macs, not Linux.
-# Elsewhere it drops the link an earlier install made there; a real file is left alone.
-hire=$HOME/.omp/agent/extensions/hire.ts
-if [ -d "$HOME/.brain/memory-bank/personal" ]; then
-  link omp/hire.ts "$hire"
-elif [ -L "$hire" ]; then
-  rm "$hire"
-fi
-# lead-rules.md is botco's rules for every middle manager. The bank keeps botco's other files
-# (all-hands, notes) local; the rules live here so they're backed up. Only the work Mac's bank
-# has botco, so only there.
-[ -d "$HOME/.brain/memory-bank/personal/projects/generic/botco" ] &&
-  link omp/lead-rules.md "$HOME/.brain/memory-bank/personal/projects/generic/botco/local/lead-rules.md"
+# hire.ts is gone with botco; drop the link an earlier install made there. A real file is left alone.
+[ -L "$HOME/.omp/agent/extensions/hire.ts" ] && rm "$HOME/.omp/agent/extensions/hire.ts"
 link omp/everforest-kitty.json "$HOME/.omp/agent/themes/everforest-kitty.json"

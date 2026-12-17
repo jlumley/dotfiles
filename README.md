@@ -25,13 +25,12 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
 | `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty opens a plain login shell; run `herdr-attach` for herdr |
-| `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); links the `botco` herdr plugin (`herdr/plugins/botco`), whose startup hook sorts the Agents sidebar with managers that need you first; reloads the config in a running herdr server (`herdr/reload`) |
-| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only where a brain bank exists, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for one swimlane, and a postman that wakes an idle manager for lines addressed to it and its PR watch events; only where the bank has botco (the work Mac), `botco/local/lead-rules.md` in it: the rules every middle manager follows |
-| `botco` | botco's code, run on node: `tui.ts`, the vim TUI `botco` opens, and `watch.ts`, `botco watch`; only where a brain bank exists on macOS, a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.botco-watch.plist`) that checks watched PRs every 2 minutes and writes their CI results, reviews, merges and closes to each manager's postbox |
-| `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it). `:Botco` is the same cockpit as `botco`'s TUI, in Neovim |
+| `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); reloads the config in a running herdr server (`herdr/reload`) |
+| `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: tells herdr each omp session's name and whether its last reply waits on you; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme |
+| `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it) |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `keyboard` | nothing: QMK firmware for my Keychron K3 Max (`bash keyboard/build`, home row mods) and my Corne (`bash keyboard/build-corne`, Miryoku), the factory K3 keymap, and a copy of my wireless Eyelash Corne's ZMK config; see [keyboard/README.md](keyboard/README.md). The builds need nix |
-| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (run it for herdr: starts the herdr LaunchAgent on macOS, then attaches), `botco` (botco's middle managers: a vim TUI (`botco/tui.ts`) with Inbox, Managers and Board views that goes to a manager's herdr tab, bringing a closed one back on its own session, restarts or archives one once that loses nothing, and hires new managers and orgs; also `botco list`, `json`, `go`, `open`, `restart`, `archive <name>`, `hire <org> <swimlane>` and `watch add|rm|list|run`) |
+| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (run it for herdr: starts the herdr LaunchAgent on macOS, then attaches) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
 | `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, the week on Fridays, and the month and quarter on their last weekday (see [brain routine](#brain-routine)) |
 
@@ -49,50 +48,30 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 - Python 3.9 or newer for `t` and `herdr-todos` (macOS: `/usr/bin/python3`
   from the Xcode Command Line Tools; Debian: `apt install python3`). `herdr-now-playing`
   needs `swiftc`, also from the Command Line Tools.
-- Node 24 or newer (it runs TypeScript as it is; tec puts it on PATH) and the GitHub CLI,
-  `gh`, for `botco` and its PR watcher.
 - Google Drive for desktop, signed in to the Shopify account, for `brain-backup`.
 
 ## How the pieces fit
 
 - **herdr is close to stock.** `herdr/config.toml` (linked by `herdr/install`) only sets the
   prefix to `ctrl+space`, asks for a name for each new workspace, and sets the Everforest
-  colours. The old custom config is parked in `herdr/config.parked.toml`; the botco plugin
-  isn't linked, and the botco PR watcher is disabled
-  (`launchctl disable gui/$(id -u)/com.jlumley.botco-watch`). Everything below about botco,
-  `prefix+space`, `prefix+t` and the hidden sidebar describes the parked setup. To bring it
-  back: copy `config.parked.toml` over `config.toml`, uncomment the plugin block in
-  `herdr/install`, run it, and
-  `launchctl enable gui/$(id -u)/com.jlumley.botco-watch && bash botco/install`.
+  colours. The old custom config is parked in `herdr/config.parked.toml`; everything below
+  about `prefix+t` and the hidden sidebar describes it. To bring it back, copy it over
+  `config.toml`.
 - **kitty → herdr.** kitty windows open a plain login shell; run `herdr-attach` to get herdr.
   kitty keeps only terminal-level shortcuts and has none for herdr. Tabs, splits, scrollback
   and notifications live in herdr.
 - **`ctrl+h/j/k/l` in Neovim crosses herdr panes.** Neovim (`nvim/nvim/lua/keymaps.lua`)
   moves between its splits and, at the edge, asks herdr to focus the next pane. Only inside
   herdr (`HERDR_ENV=1`).
-- **herdr's agent sidebar.** omp rows show `$task`, reported by
-  `omp/herdr-omp-task.ts`: the omp session name without its emoji, and `$needs` in red
-  ("needs you") while the session's last reply ends with a "Waiting on you" list. Other
-  agents show their terminal title.
-- **herdr's TODO panel.** herdr can't hide its Spaces panel, so it shows open to-dos
-  instead of workspaces: a TODO title over three lists, IMPORTANT (high priority or due
-  within a week), QUICK (`t a … q` or `t q <id>` marks a few-minute task) and LATER for
-  the rest, on 9 lines, long items wrapped, due dates in `t`'s colours. herdr runs
-  `bin/herdr-todos` every 10s from a tab bar command entry; it reads `t json` and reports
-  each line as tokens on workspace 1, which
-  `[ui.sidebar.spaces]` renders. `prefix+t` opens `t` in a popup and refreshes on close.
-  `t` keeps its files in `$T_DIR`, else `~/.brain/memory-bank/personal/tasks` when that
-  folder exists (the work laptop), else `~/.local/share/t`, and creates them on first use,
-  so the panel and `prefix+t` work on any machine after `./install`. The to-do data itself
-  stays on each machine; it is not in this repo.
-- **Now playing in herdr's sidebar.** Above the to-dos, 4 rows show what the Spotify
-  desktop app is playing: NOW PLAYING or PAUSED, the title, artist · album, and elapsed
-  time, a progress bar (green for played, dark grey for the rest) and the duration, then
-  two blank rows before the to-dos. herdr runs `herdr-now-playing` (Swift, in
-  `herdr/now-playing`) every second from a tab bar command entry; it reads Spotify with
-  Apple events and reports the rows as tokens on workspace 1 that expire after 5s, so they
-  disappear when Spotify stops. It caches the current track's details in
-  `~/.local/state/herdr-now-playing`.
+- **herdr's sidebar is hidden** (`sidebar_collapsed_mode = "hidden"`; collapse it once with
+  `prefix+b`, which herdr remembers). `omp/herdr-omp-task.ts` still reports each omp
+  session's name as `$task` and `$needs` ("needs you") while its last reply ends with a
+  "Waiting on you" list. `herdr-todos` and `herdr-now-playing` are still installed, but
+  nothing runs them.
+- **`prefix+t`** opens `t` in a popup. `t` keeps its files in `$T_DIR`, else
+  `~/.brain/memory-bank/personal/tasks` when that folder exists (the work laptop), else
+  `~/.local/share/t`, and creates them on first use. The to-do data itself stays on each
+  machine; it is not in this repo.
 
 ## brain backup
 
@@ -116,8 +95,8 @@ failing) also shows a macOS notification. To back up now:
 `launchctl kickstart gui/$(id -u)/com.jlumley.brain-backup`.
 
 The personal Mac has a separate bank at the same path: plain git, without the `brain` CLI,
-backed up by its private GitHub remote, `jlumley/brain-bank`, when it is pushed. `/hire`
-makes its project folders itself there; brain-backup and brain-routine do not run there.
+backed up by its private GitHub remote, `jlumley/brain-bank`, when it is pushed.
+brain-backup and brain-routine do not run there.
 
 ## brain routine
 

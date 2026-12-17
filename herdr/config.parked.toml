@@ -44,102 +44,31 @@ resize_pane_down = "ctrl+alt+j"
 resize_pane_up = "ctrl+alt+k"
 resize_pane_right = "ctrl+alt+l"
 
-# Agents in the botco view's order (herdr/plugins/botco): the one that needs you is alt+1,
+# Agents in the Agents sidebar's order (agent_panel_sort below): the one that needs you is prefix+alt+1,
 # and ctrl+j/k step through the same list (herdr reads ctrl+j as ctrl+j, never as Enter).
 focus_agent = "prefix+alt+1..9"
 next_agent = "prefix+ctrl+j"
 previous_agent = "prefix+ctrl+k"
 
-# prefix+t: the t to-do TUI in a popup; refreshes the TODO panel when it closes.
+# prefix+t: the t to-do TUI in a popup.
 [[keys.command]]
 key = "prefix+t"
 type = "popup"
-command = "\"$HOME/.local/bin/t\"; \"$HOME/.local/bin/herdr-todos\""
+command = "\"$HOME/.local/bin/t\""
 description = "to-dos (t)"
 width = "80%"
 height = "80%"
 
-# prefix+space: botco, the manager picker, in a popup like vim's leader key.
-[[keys.command]]
-key = "prefix+space"
-type = "popup"
-command = "\"$HOME/.local/bin/botco\""
-description = "botco"
-width = "80%"
-height = "80%"
-
-# prefix+shift+space: the same picker as an nvim front end (:Botco), to compare with the
-# one above. In prefix mode herdr asks kitty to report every key as an escape code, so
-# shift+space arrives as its own key, not as a plain space.
-[[keys.command]]
-key = "prefix+shift+space"
-type = "popup"
-command = "/usr/local/bin/nvim +Botco"
-description = "botco (nvim)"
-width = "80%"
-height = "80%"
-
 [ui]
-sidebar_width = 48                # default 26; fits the top 10 to-dos (herdr-todos and herdr-now-playing read this)
-sidebar_max_width = 48            # default 36 would clamp sidebar_width
 agent_panel_sort = "priority"     # agents that need you come first
 status_indicators = "symbols"     # blocked/working/done/idle differ by shape, not just colour
+hide_tab_bar_when_single_tab = true  # a workspace with one tab gets the whole window
 
-# herdr has no timer for scripts, so tab bar command entries refresh the TODO panel every
-# 10s and the now-playing rows above it every second. Neither prints anything, so nothing
-# shows in the tab bar.
-tab_bar_right = [
-  { type = "command", command = "\"$HOME/.local/bin/herdr-todos\"", interval_seconds = 10, timeout_seconds = 5 },
-  { type = "command", command = "\"$HOME/.local/bin/herdr-now-playing\"", interval_seconds = 1, timeout_seconds = 5 },
-]
-
-# Agent rows show what each agent is doing (its terminal title) instead of
-# workspace/tab, which only repeated the tab bar.
-[ui.sidebar.agents]
-rows = [
-  ["state_icon", "terminal_title_stripped"],
-  [{ token = "agent", dim = true }, { token = "state_text", dim = true }],
-]
-
-# omp's terminal title starts with "π <spinner>", so omp rows use $task instead: the
-# session name without its emoji, reported by ~/.omp/agent/extensions/herdr-omp-task.ts,
-# which also reports $needs ("needs you") while the last reply ends with "Waiting on you".
-[ui.sidebar.agents.rows_by_agent]
-omp = [
-  ["state_icon", "$task"],
-  [{ token = "agent", dim = true }, { token = "state_text", dim = true }, { token = "$needs", fg = "#e67e80", bold = true }],
-]
-
-# The Spaces panel can't be hidden in herdr 0.9.5, so it shows open to-dos instead of
-# workspaces, with what Spotify is playing above them. Both report tokens on workspace 1.
-# herdr-now-playing (herdr/now-playing) fills the first 6 of herdr's 16 rows: np_h NOW
-# PLAYING or PAUSED, np_t title, np_a artist and np_l album, np_p elapsed and the played
-# part of the progress bar (green), np_r the rest of the bar and the duration (dark grey),
-# with herdr's " · " between them as the playhead, and np_gap a blank, twice, before the
-# to-dos. herdr-todos (dotfiles bin/) fills the rest from `t json`: td_title the TODO
-# title, then IMPORTANT, QUICK and LATER lists on up to 9 lines, each line n setting one or
-# two of td_h<n> section header (grey), td_b<n>/td_t<n> item text (bold = high priority),
-# td_r<n>/td_y<n>/td_g<n> due date in red (overdue/today), yellow (within 7 days) or dim,
-# like `t ls`. Rows without a value disappear.
-[ui.sidebar.spaces]
-rows = [
-  [{ token = "$np_h", fg = "#a7c080", bold = true, rules = [{ contains = "PAUSED", fg = "#859289" }] }],
-  [{ token = "$np_t", fg = "#d3c6aa", bold = true }],
-  [{ token = "$np_a", fg = "#a7c080" }, { token = "$np_l", dim = true }],
-  [{ token = "$np_p", fg = "#a7c080" }, { token = "$np_r", fg = "#56635f" }],
-  ["$np_gap"],
-  ["$np_gap"],
-  [{ token = "$td_title", fg = "#a7c080", bold = true }],
-  [{ token = "$td_h1", fg = "#859289", bold = true }, { token = "$td_b1", fg = "#d3c6aa", bold = true }, { token = "$td_t1", fg = "#d3c6aa" }, { token = "$td_r1", fg = "#e67e80", bold = true }, { token = "$td_y1", fg = "#dbbc7f" }, { token = "$td_g1", dim = true }],
-  [{ token = "$td_h2", fg = "#859289", bold = true }, { token = "$td_b2", fg = "#d3c6aa", bold = true }, { token = "$td_t2", fg = "#d3c6aa" }, { token = "$td_r2", fg = "#e67e80", bold = true }, { token = "$td_y2", fg = "#dbbc7f" }, { token = "$td_g2", dim = true }],
-  [{ token = "$td_h3", fg = "#859289", bold = true }, { token = "$td_b3", fg = "#d3c6aa", bold = true }, { token = "$td_t3", fg = "#d3c6aa" }, { token = "$td_r3", fg = "#e67e80", bold = true }, { token = "$td_y3", fg = "#dbbc7f" }, { token = "$td_g3", dim = true }],
-  [{ token = "$td_h4", fg = "#859289", bold = true }, { token = "$td_b4", fg = "#d3c6aa", bold = true }, { token = "$td_t4", fg = "#d3c6aa" }, { token = "$td_r4", fg = "#e67e80", bold = true }, { token = "$td_y4", fg = "#dbbc7f" }, { token = "$td_g4", dim = true }],
-  [{ token = "$td_h5", fg = "#859289", bold = true }, { token = "$td_b5", fg = "#d3c6aa", bold = true }, { token = "$td_t5", fg = "#d3c6aa" }, { token = "$td_r5", fg = "#e67e80", bold = true }, { token = "$td_y5", fg = "#dbbc7f" }, { token = "$td_g5", dim = true }],
-  [{ token = "$td_h6", fg = "#859289", bold = true }, { token = "$td_b6", fg = "#d3c6aa", bold = true }, { token = "$td_t6", fg = "#d3c6aa" }, { token = "$td_r6", fg = "#e67e80", bold = true }, { token = "$td_y6", fg = "#dbbc7f" }, { token = "$td_g6", dim = true }],
-  [{ token = "$td_h7", fg = "#859289", bold = true }, { token = "$td_b7", fg = "#d3c6aa", bold = true }, { token = "$td_t7", fg = "#d3c6aa" }, { token = "$td_r7", fg = "#e67e80", bold = true }, { token = "$td_y7", fg = "#dbbc7f" }, { token = "$td_g7", dim = true }],
-  [{ token = "$td_h8", fg = "#859289", bold = true }, { token = "$td_b8", fg = "#d3c6aa", bold = true }, { token = "$td_t8", fg = "#d3c6aa" }, { token = "$td_r8", fg = "#e67e80", bold = true }, { token = "$td_y8", fg = "#dbbc7f" }, { token = "$td_g8", dim = true }],
-  [{ token = "$td_h9", fg = "#859289", bold = true }, { token = "$td_b9", fg = "#d3c6aa", bold = true }, { token = "$td_t9", fg = "#d3c6aa" }, { token = "$td_r9", fg = "#e67e80", bold = true }, { token = "$td_y9", fg = "#dbbc7f" }, { token = "$td_g9", dim = true }],
-]
+# Jeremy: "don't worry about the Todos, Spotify, spaces or agents panes I don't really use
+# them at all". So no tab bar entries or sidebar rows feed them (herdr-todos and
+# herdr-now-playing stay in bin/ and herdr/), and a collapsed sidebar takes no columns, so
+# panes get the whole window. Collapse it once with prefix+b; herdr remembers that.
+sidebar_collapsed_mode = "hidden"
 
 # Desktop notifications go through kitty to the OS notification centre.
 [ui.toast]
