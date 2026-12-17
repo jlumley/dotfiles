@@ -150,14 +150,20 @@ caffeinate -s timeout 5m "$fetch" "$day" "${notes[@]}" >"$evidence" || fail "fet
 log "fetched the evidence for $day in $(($(date +%s) - began))s: $(wc -c <"$evidence" | tr -d ' ') bytes"
 saved=history/daily/${day%-*}/$day-evidence.md # the bank's copy, committed with the notes
 mkdir -p "${saved%/*}" && cp "$evidence" "$saved" || fail "could not save the evidence as $saved"
+# System notes (systems/*.md) are the routine's too, except those someone else left uncommitted.
+others=$(git status --porcelain --untracked-files=all -- systems | cut -c4-)
 caffeinate -s timeout -k 1m 25m omp -p --model @general --thinking medium --max-time 20m \
   --only-mcp=none --no-lsp --tools read,write,edit --no-skills --no-rules --no-context-files --no-title \
   --append-system-prompt "$procedure" "@$evidence" "$prompt"
 status=$?
 
-# Commit the evidence and what omp changed: the notes, and the impact log when it is the routine's.
+# Commit the evidence and what omp changed: the notes, the system notes, and the impact log
+# when it is the routine's.
 files=("$saved" "${notes[@]}")
 [ -n "$own_log" ] && files+=(core/impactLog.md)
+while IFS= read -r f; do
+  [ -n "$f" ] && ! grep -qxF -- "$f" <<<"$others" && files+=("$f")
+done < <(git status --porcelain --untracked-files=all -- systems | cut -c4-)
 changed=() subject=
 for f in "${files[@]}"; do
   [ -e "$f" ] && [ -n "$(git status --porcelain -- "$f")" ] || continue

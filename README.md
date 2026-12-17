@@ -111,7 +111,9 @@ evidence file, saved in the bank as `history/daily/<YYYY-MM>/<date>-evidence.md`
 Slack and mail text included, so it reaches the bank's Google Drive backup). The guide says
 what goes in the daily note (`history/daily/<YYYY-MM>/<date>-dailyNote.md`), the weekly,
 monthly and quarterly notes and `core/impactLog.md`, and has the notes link the bank's
-projects and days as `[[wikilinks]]` for the bank's Obsidian graph.
+projects and days as `[[wikilinks]]` for the bank's Obsidian graph. Each run also adds what
+the day's evidence shows about a repo, cluster, service or tool to its note in the bank's
+`systems/` folder, and the routine commits those notes too.
 
 - **When.** launchd runs it every hour, on the hour, or when the Mac next wakes if it was
   asleep (`brain-routine/com.jlumley.brain-routine.plist`). That wake is often a dark wake:
