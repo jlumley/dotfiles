@@ -1,0 +1,13 @@
+# botco's Agent view for herdr: agents that need Jeremy come first in the sidebar, so
+# prefix+alt+1 (focus_agent in herdr/config.toml) always jumps to the one to answer next.
+# herdr forgets the view when the server exits, so it is applied again at every server
+# start; reloading the config or attaching a client leaves it in place.
+id = "botco"
+name = "botco"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Sort the Agent view by who needs Jeremy"
+platforms = ["macos", "linux"]
+
+[[startup]]
+command = ["bash", "agent-view.sh"]

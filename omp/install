@@ -5,7 +5,8 @@
 # herdr-omp-task.ts feeds the $task and $needs tokens used by herdr/config.toml's omp sidebar rows.
 # hire.ts adds /hire, which makes a session an org's middle manager for one swimlane, and
 # then feeds that manager new watercooler and all-hands lines, the jobs a restart ended, and a
-# reread after compactions.
+# reread after compactions. Its postman wakes an idle manager for lines addressed to it and
+# for events botco/watch.ts writes to its postbox.
 # everforest-kitty.json is kitty/everforest.conf's palette as an omp theme. It is not
 # named "everforest" because a built-in theme of the same name would win over this file.
 

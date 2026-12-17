@@ -44,6 +44,10 @@ require 'keymaps'
 -- [[ Autocommands ]]
 require 'autocmds'
 
+-- [[ botco cockpit (:Botco) ]]
+-- botco's inbox, managers and board in nvim; `nvim +Botco` is the herdr popup.
+require('botco').setup()
+
 -- [[ lazy.nvim bootstrap ]]
 local lazypath = vim.fn.stdpath 'data' .. '/lazy/lazy.nvim'
 if not (vim.uv or vim.loop).fs_stat(lazypath) then

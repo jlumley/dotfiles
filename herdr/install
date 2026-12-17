@@ -7,6 +7,15 @@ mkdir -p "$(dirname "$target")"
 [ -f "$target" ] && [ ! -L "$target" ] && mv "$target" "$target.pre-dotfiles"
 ln -sf "$PWD/herdr/config.toml" "$target"
 
+# herdr/plugins/botco puts the agents waiting on Jeremy first in the Agent view. Linked in
+# place, so edits to it apply without reinstalling; linking again is harmless and enables
+# it. Plugins are global to the user and linking works with no server running. The view
+# itself is set when a server starts, so a server already running only gets it from
+# `herdr/plugins/botco/agent-view.sh` run with HERDR_SOCKET_PATH set.
+if command -v herdr >/dev/null; then
+  herdr plugin link "$PWD/herdr/plugins/botco" >/dev/null
+fi
+
 # herdr-now-playing (macOS only) puts what Spotify is playing in herdr's sidebar: build it
 # and link it into ~/.local/bin for the sidebar's tab bar command entry.
 if [ "$(uname)" = Darwin ]; then

@@ -44,12 +44,38 @@ resize_pane_down = "ctrl+alt+j"
 resize_pane_up = "ctrl+alt+k"
 resize_pane_right = "ctrl+alt+l"
 
+# Agents in the botco view's order (herdr/plugins/botco): the one that needs you is alt+1,
+# and ctrl+j/k step through the same list (herdr reads ctrl+j as ctrl+j, never as Enter).
+focus_agent = "prefix+alt+1..9"
+next_agent = "prefix+ctrl+j"
+previous_agent = "prefix+ctrl+k"
+
 # prefix+t: the t to-do TUI in a popup; refreshes the TODO panel when it closes.
 [[keys.command]]
 key = "prefix+t"
 type = "popup"
 command = "\"$HOME/.local/bin/t\"; \"$HOME/.local/bin/herdr-todos\""
 description = "to-dos (t)"
+width = "80%"
+height = "80%"
+
+# prefix+space: botco, the manager picker, in a popup like vim's leader key.
+[[keys.command]]
+key = "prefix+space"
+type = "popup"
+command = "\"$HOME/.local/bin/botco\""
+description = "botco"
+width = "80%"
+height = "80%"
+
+# prefix+shift+space: the same picker as an nvim front end (:Botco), to compare with the
+# one above. In prefix mode herdr asks kitty to report every key as an escape code, so
+# shift+space arrives as its own key, not as a plain space.
+[[keys.command]]
+key = "prefix+shift+space"
+type = "popup"
+command = "/usr/local/bin/nvim +Botco"
+description = "botco (nvim)"
 width = "80%"
 height = "80%"
 

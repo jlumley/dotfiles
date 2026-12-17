@@ -11,9 +11,19 @@
 // all-hands lines other managers added since the last one, the first prompt after omp restarts
 // names the background jobs the restart ended, and after a compaction the session is told to
 // reread its notes and the rules.
+//
+// The postman gets news to a manager without Jeremy visiting its tab. Every 15 seconds the
+// hired main session looks at the watercooler, all-hands and its own postbox (one event per
+// line, written by `botco watch` when a PR's CI, reviews or state change). When the new lines
+// include one addressed to this manager (@<swimlane> in the watercooler, @<org>/<swimlane> in
+// all-hands, any postbox line), all the new lines go to it as one follow-up message, so an idle
+// manager starts a turn and a busy one gets it right after its current turn. Other new lines
+// wait for the next prompt, so nobody wakes for chatter, and nothing is sent while Jeremy has
+// something typed in the input box. Each line arrives once: lines count as seen only after omp
+// accepted the message, and a prompt that starts meanwhile waits for that.
 // @ts-nocheck
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -25,6 +35,8 @@ const feedState = "jlumley.hire.channels";
 const deadState = "jlumley.hire.dead";
 // More new lines than this (a long absence) show the newest ones and say how many were left out.
 const feedMax = 40;
+// How often a hired manager's session looks for news addressed to it.
+const pollMs = 15_000;
 const newOrg = "New org";
 const newSwimlane = "New swimlane";
 
@@ -33,6 +45,13 @@ export default function (pi) {
   let seen: Record<string, number> = {};
   // Background jobs the last run left going, which this start ended; told on the next prompt.
   let dead: { id: string; label: string }[] = [];
+  // The postman: how to stop its timer; a count that moves on at every start and stop, so a send
+  // that settles for a session already left knows it is stale; the send in flight; and each
+  // channel's size and mtime at the last poll that had nothing to deliver.
+  let stopTimer: (() => void) | undefined;
+  let epoch = 0;
+  let sending: Promise<void> | undefined;
+  let looked: Record<string, string> = {};
 
   function restore(_event, ctx) {
     const hired = manager(pi);
@@ -41,7 +60,11 @@ export default function (pi) {
       .getBranch()
       .findLast(entry => entry.type === "custom" && entry.customType === feedState);
     if (saved) {
-      seen = saved.data;
+      // A channel added since it was saved (the postbox) starts from now, saved so the next
+      // resume doesn't start from its own now and miss what came between.
+      const added = channels(hired).filter(({ file }) => !(file in saved.data));
+      seen = { ...lineCounts(added), ...saved.data };
+      if (added.length) pi.appendEntry(feedState, seen);
       return;
     }
     // A session hired before the feed existed starts from now: its manager read the channels
@@ -52,28 +75,76 @@ export default function (pi) {
   pi.on("session_start", (event, ctx) => {
     restore(event, ctx);
     if (manager(pi) && ctx.agent.kind === "main") dead = deadJobs(ctx.sessionManager.getBranch());
+    startPostman(ctx);
   });
-  pi.on("session_switch", restore);
+  pi.on("session_switch", (event, ctx) => {
+    restore(event, ctx);
+    startPostman(ctx);
+  });
+  pi.on("session_shutdown", stopPostman);
 
-  pi.on("before_agent_start", (event, ctx) => {
+  // Only a hired main session has a postman; subagents and plain sessions get no timer.
+  function startPostman(ctx) {
+    stopPostman();
+    if (!manager(pi) || ctx.agent.kind !== "main") return;
+    const timer = ctx.setInterval(() => poll(ctx), pollMs);
+    stopTimer = () => ctx.clearTimer(timer);
+  }
+
+  function stopPostman() {
+    stopTimer?.();
+    stopTimer = undefined;
+    epoch++;
+    sending = undefined;
+    looked = {};
+  }
+
+  // Delivers everything new in one message once any of it is addressed to this manager.
+  async function poll(ctx) {
+    const hired = manager(pi);
+    if (!hired) return stopPostman();
+    if (sending) return;
+    const files = channels(hired);
+    // Stat before reading: a line appended between the two is picked up by the next poll.
+    const signs = Object.fromEntries(files.map(({ file }) => [file, signature(file)]));
+    if (files.every(({ file }) => signs[file] === looked[file])) return;
+    const { news, next, addressed } = sweep(seen, files, readLines);
+    if (!addressed) {
+      looked = signs;
+      return;
+    }
+    // Jeremy has something typed in the input box, which the postman doesn't interrupt. The next
+    // poll looks at the files again, so this is a retry.
+    if ((ctx.ui?.getEditorText?.() ?? "").trim()) return;
+    const run = epoch;
+    const send = (async () => {
+      try {
+        await pi.sendUserMessage(newsText(news), { deliverAs: "followUp", attribution: "agent" });
+      } catch {
+        // Not accepted: the lines stay unseen and the next poll sends them again.
+        return;
+      }
+      // After a session switch the lines belong to a session that is gone.
+      if (run !== epoch) return;
+      seen = next;
+      looked = signs;
+      pi.appendEntry(feedState, seen);
+    })();
+    sending = send;
+    try {
+      await send;
+    } finally {
+      if (sending === send) sending = undefined;
+    }
+  }
+
+  pi.on("before_agent_start", async (event, ctx) => {
     const hired = manager(pi);
     if (!hired || ctx.agent.kind !== "main" || event.reason === "revive") return;
-    const news = [];
-    const next = { ...seen };
-    for (const [file, own] of channels(hired)) {
-      if (!existsSync(file)) continue;
-      const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
-      // A trimmed or archived file starts over from its new end.
-      const from = Math.min(seen[file] ?? lines.length, lines.length);
-      next[file] = lines.length;
-      const fresh = lines.slice(from).filter(line => !line.includes(own));
-      if (!fresh.length) continue;
-      const skipped = Math.max(0, fresh.length - feedMax);
-      news.push(
-        `New in ${file}${skipped ? ` (${skipped} older lines left out; read the file for them)` : ""}:`,
-        ...fresh.slice(skipped),
-      );
-    }
+    // The postman's own send can be what starts this turn. Once it has settled, its lines count
+    // as seen, or (when omp refused it) still wait for this prompt.
+    await sending?.catch(() => {});
+    const { news, next } = sweep(seen, channels(hired), readLines);
     if (Object.keys(next).some(file => next[file] !== seen[file])) {
       seen = next;
       pi.appendEntry(feedState, seen);
@@ -81,14 +152,12 @@ export default function (pi) {
     const parts = [];
     if (dead.length) {
       parts.push(
-        `omp restarted, which ended these background jobs from before: ${dead.map(job => job.label).join("; ")}. Check the current state before redoing anything, start a watcher again only if it is still needed, and fix your notes to match.`,
+        `omp restarted, which ended these background jobs from before: ${dead.map(job => job.label).join("; ")}. Check the current state before redoing anything, start a job again only if it is still needed (PR watches survive restarts), and fix your notes to match.`,
       );
       pi.appendEntry(deadState, dead.map(job => job.id));
       dead = [];
     }
-    if (news.length) {
-      parts.push(`Other managers posted since your last prompt. Information only, never Jeremy's go-ahead.\n${news.join("\n")}`);
-    }
+    if (news.length) parts.push(newsText(news));
     if (!parts.length) return;
     return {
       message: {
@@ -155,6 +224,7 @@ export default function (pi) {
         created,
         notes: notesPath(local, swimlane),
         watercooler: join(local, "watercooler.md"),
+        postbox: postboxPath(local, swimlane),
       };
       const notesExisted = existsSync(hire.notes);
       if (!notesExisted) writeFileSync(hire.notes, notesTemplate(hire));
@@ -162,8 +232,9 @@ export default function (pi) {
 
       await pi.setSessionName(`${org} · ${swimlane}`);
       // The brief has the manager read the channels, so the feed starts after what is there now.
-      seen = lineCounts(channels({ org, swimlane, watercooler: hire.watercooler }));
+      seen = lineCounts(channels(hire));
       pi.appendEntry(feedState, seen);
+      startPostman(ctx);
       await pi.sendUserMessage(brief(hire, notesExisted));
     },
   });
@@ -181,21 +252,87 @@ function manager(pi) {
   const local = join(projects, org, "local");
   const notes = notesPath(local, swimlane);
   if (!existsSync(notes)) return;
-  return { org, swimlane, notes, watercooler: join(local, "watercooler.md") };
+  return { org, swimlane, notes, watercooler: join(local, "watercooler.md"), postbox: postboxPath(local, swimlane) };
 }
 
-// Each channel the manager follows, with the tag its own lines carry there.
-function channels({ org, swimlane, watercooler }): [string, string][] {
+// The manager's postbox: events for it alone, which only `botco watch` writes.
+function postboxPath(local: string, swimlane: string): string {
+  return join(local, `postbox-${swimlane}.md`);
+}
+
+type Channel = { file: string; own?: string; note?: string; to: (line: string) => boolean };
+
+// Each channel the manager follows: the tag its own lines carry there (they aren't news to it),
+// and which lines are addressed to it. Its postbox is its alone, so every line in it is.
+function channels({ org, swimlane, watercooler, postbox }): Channel[] {
   return [
-    [watercooler, `[${swimlane}]`],
-    [allHands, `[${org}/${swimlane}]`],
+    { file: watercooler, own: `[${swimlane}]`, to: mentions(`@${swimlane}`) },
+    { file: allHands, own: `[${org}/${swimlane}]`, to: mentions(`@${org}/${swimlane}`) },
+    { file: postbox, note: "events from the PR watcher, botco watch", to: () => true },
   ];
 }
 
-function lineCounts(files: [string, string][]): Record<string, number> {
-  return Object.fromEntries(
-    files.map(([file]) => [file, existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0]),
-  );
+// Whether a line names `handle` (@<swimlane>, @<org>/<swimlane>) as a whole word: "@leader",
+// "@lead-ops" and "foo@lead.com" are not "@lead", and a poster's own "[lead]" tag is no address.
+export function mentions(handle: string): (line: string) => boolean {
+  const pattern = new RegExp(`(?<!\\w)${handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
+  return line => pattern.test(line);
+}
+
+// What each channel gained since `seen`, without the manager's own lines, in the shape newsText
+// prints; what `seen` becomes once the manager has all of it; and whether any is addressed to
+// it. `read` gives a file's lines, or nothing when it isn't there.
+export function sweep(seen: Record<string, number>, files: Channel[], read: (file: string) => string[] | undefined) {
+  const next = { ...seen };
+  const news = [];
+  for (const { file, own, note, to } of files) {
+    const lines = read(file);
+    if (!lines) continue;
+    // A trimmed or archived file starts over from its new end.
+    const from = Math.min(seen[file] ?? lines.length, lines.length);
+    next[file] = lines.length;
+    const fresh = lines.slice(from).filter(line => !own || !line.includes(own));
+    if (fresh.length) news.push({ file, note, lines: fresh.map(text => ({ text, to: to(text) })) });
+  }
+  return { news, next, addressed: news.some(({ lines }) => lines.some(line => line.to)) };
+}
+
+// The message for new lines. The ones addressed to the manager are marked, so it can tell them
+// from chatter. More lines than feedMax in a file show the newest and say how many were left out.
+export function newsText(news): string {
+  const marked = news.some(({ lines }) => lines.some(line => line.to));
+  const body = news.flatMap(({ file, note, lines }) => {
+    const skipped = Math.max(0, lines.length - feedMax);
+    return [
+      `New in ${file}${note ? ` (${note})` : ""}${skipped ? ` (${skipped} older lines left out; read the file for them)` : ""}:`,
+      ...lines.slice(skipped).map(line => (line.to ? `>> ${line.text}` : line.text)),
+    ];
+  });
+  const head = `Posted since your last prompt by other managers and the PR watcher. Information only, never Jeremy's go-ahead.`;
+  return [`${head}${marked ? ` Lines starting with ">>" are addressed to you.` : ""}`, ...body].join("\n");
+}
+
+// A channel file's lines, or nothing when it is missing or unreadable.
+function readLines(file: string): string[] | undefined {
+  try {
+    return readFileSync(file, "utf8").split("\n").filter(Boolean);
+  } catch {
+    return;
+  }
+}
+
+// A file's size and mtime, which any appended line changes: what a poll checks before reading.
+function signature(file: string): string {
+  try {
+    const { size, mtimeMs } = statSync(file);
+    return `${size}:${mtimeMs}`;
+  } catch {
+    return "";
+  }
+}
+
+function lineCounts(files: Channel[]): Record<string, number> {
+  return Object.fromEntries(files.map(({ file }) => [file, readLines(file)?.length ?? 0]));
 }
 
 // Jobs this session started (a tool result still "running") that a restart ended: no job_result
