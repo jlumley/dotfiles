@@ -55,6 +55,13 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 
 ## How the pieces fit
 
+- **Parked: stock herdr for now.** `herdr/install` links neither `herdr/config.toml` nor the
+  botco plugin, so herdr runs on its defaults, and the botco PR watcher is disabled
+  (`launchctl disable gui/$(id -u)/com.jlumley.botco-watch`). Everything below about
+  botco, `prefix+space`, `prefix+t` and the hidden sidebar describes the parked setup;
+  with stock keys `ctrl+1..9` (workspace N) does nothing, the other kitty shortcuts still
+  match. To bring it back: uncomment the two blocks in `herdr/install`, run it, and
+  `launchctl enable gui/$(id -u)/com.jlumley.botco-watch && bash botco/install`.
 - **kitty → herdr.** kitty windows open a plain login shell; run `herdr-attach` to get herdr.
   kitty keeps only terminal-level shortcuts. Tabs, splits, scrollback and notifications live in herdr.
 - **kitty shortcuts type herdr's prefix.** `cmd+1..9` (tab N), `ctrl+1..9` (workspace N),
