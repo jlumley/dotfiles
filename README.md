@@ -24,14 +24,14 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 | `bash` | `~/.bashrc` |
 | `git` | `~/.config/git/config` (name, email, editor, default branch) and `~/.config/git/ignore` |
 | `starship` | `~/.config/starship.toml`: the default prompt in Everforest colours |
-| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty only starts herdr, through `herdr-attach` |
+| `kitty` | `~/.config/kitty/kitty.conf`, `everforest.conf`: kitty opens a plain login shell; run `herdr-attach` for herdr |
 | `herdr` | `~/.config/herdr/config.toml`; on macOS also builds `herdr/now-playing` and links `herdr-now-playing` into `~/.local/bin`, and runs the herdr server as a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.herdr-server.plist`, see [herdr and the local network](#herdr-and-the-local-network-on-macos)); links the `botco` herdr plugin (`herdr/plugins/botco`), whose startup hook sorts the Agents sidebar with managers that need you first; reloads the config in a running herdr server (`herdr/reload`) |
 | `omp` | `~/.omp/agent/config.yml` (omp's settings), `~/.omp/agent/extensions/herdr-omp-task.ts`: omp session names in herdr's sidebar; `~/.omp/agent/themes/everforest-kitty.json`: kitty's Everforest palette as omp's dark theme; only where a brain bank exists, `~/.omp/agent/extensions/hire.ts`: `/hire`, which makes a session an org's middle manager for one swimlane, and a postman that wakes an idle manager for lines addressed to it and its PR watch events; only where the bank has botco (the work Mac), `botco/local/lead-rules.md` in it: the rules every middle manager follows |
 | `botco` | botco's code, run on node: `tui.ts`, the vim TUI `botco` opens, and `watch.ts`, `botco watch`; only where a brain bank exists on macOS, a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.botco-watch.plist`) that checks watched PRs every 2 minutes and writes their CI results, reviews, merges and closes to each manager's postbox |
 | `nvim` | `~/.config/nvim` → `nvim/nvim`; installs the latest stable Neovim when it is missing (`bash nvim/install --update` reinstalls it). `:Botco` is the same cockpit as `botco`'s TUI, in Neovim |
 | `hammerspoon` | `~/.hammerspoon/init.lua` (macOS only): alt+u/i/o/p focus kitty, the browser (Chrome on the Shopify Mac, Firefox on the personal Mac), Slack and Spotify |
 | `keyboard` | nothing: QMK firmware for my Keychron K3 Max (`bash keyboard/build`, home row mods) and my Corne (`bash keyboard/build-corne`, Miryoku), the factory K3 keymap, and a copy of my wireless Eyelash Corne's ZMK config; see [keyboard/README.md](keyboard/README.md). The builds need nix |
-| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (what kitty runs: starts the herdr LaunchAgent on macOS, then attaches), `botco` (botco's middle managers: a vim TUI (`botco/tui.ts`) with Inbox, Managers and Board views that goes to a manager's herdr tab, bringing a closed one back on its own session, restarts or archives one once that loses nothing, and hires new managers and orgs; also `botco list`, `json`, `go`, `open`, `restart`, `archive <name>`, `hire <org> <swimlane>` and `watch add|rm|list|run`) |
+| `bin` | scripts linked into `~/.local/bin`: `t` (to-do CLI), `dots`, `herdr-todos`, `herdr-attach` (run it for herdr: starts the herdr LaunchAgent on macOS, then attaches), `botco` (botco's middle managers: a vim TUI (`botco/tui.ts`) with Inbox, Managers and Board views that goes to a manager's herdr tab, bringing a closed one back on its own session, restarts or archives one once that loses nothing, and hires new managers and orgs; also `botco list`, `json`, `go`, `open`, `restart`, `archive <name>`, `hire <org> <swimlane>` and `watch add|rm|list|run`) |
 | `brain-backup` | only on the work Mac, which has the brain bank and my Shopify Google Drive: a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-backup.plist`) that backs the bank up to that Drive every night (see [brain backup](#brain-backup)) |
 | `brain-routine` | only where the brain bank has `skills/bank-routine/SKILL.md` (the work Mac): a LaunchAgent (`~/Library/LaunchAgents/com.jlumley.brain-routine.plist`) that every hour has omp write up each weekday that is over and not written up yet, the week on Fridays, and the month and quarter on their last weekday (see [brain routine](#brain-routine)) |
 
@@ -55,8 +55,8 @@ existing regular file is moved aside to `<file>.pre-dotfiles` before it is repla
 
 ## How the pieces fit
 
-- **kitty → herdr.** Every kitty window runs herdr (`shell` in `kitty.conf`); kitty keeps
-  only terminal-level shortcuts. Tabs, splits, scrollback and notifications live in herdr.
+- **kitty → herdr.** kitty windows open a plain login shell; run `herdr-attach` to get herdr.
+  kitty keeps only terminal-level shortcuts. Tabs, splits, scrollback and notifications live in herdr.
 - **kitty shortcuts type herdr's prefix.** `cmd+1..9` (tab N), `ctrl+1..9` (workspace N),
   `cmd+t` (new tab) and `cmd+w` (close tab) send `ctrl+b` followed by a key. If you change
   `keys.prefix` in `herdr/config.toml`, update those `send_text` lines in `kitty.conf` too.
@@ -185,11 +185,11 @@ reason: NECP`.
 (`herdr/com.jlumley.herdr-server.plist`), so macOS charges it to herdr itself:
 - Allow "herdr" once when macOS asks. It may ask again after a herdr upgrade, because the
   upgrade is a new binary.
-- kitty runs `herdr-attach`, which starts the agent if it isn't running, so a kitty window
-  never starts a server of its own.
+- `herdr-attach` starts the agent if it isn't running, so attaching never starts a server of
+  its own. Run it rather than plain `herdr`.
 
 **Switching an existing setup over:** run `bash herdr/install` (or `./install`), then
-`herdr server stop`, and open a kitty window. Stopping the server ends the processes in
+`herdr server stop`, and run `herdr-attach`. Stopping the server ends the processes in
 its panes; herdr restores the layout.
 
 **To check, from a herdr pane:**

@@ -1,5 +1,5 @@
 #!/bin/sh
-# kitty runs this in every window (kitty/kitty.conf): attach to herdr.
+# Attach to herdr; run it from a kitty shell rather than plain `herdr`.
 #
 # On macOS the herdr server runs as a LaunchAgent (herdr/com.jlumley.herdr-server.plist says
 # why: a server kitty starts loses the local network once its window closes). If the agent

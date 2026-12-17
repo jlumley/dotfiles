@@ -11,8 +11,8 @@
   itself: allow "herdr" once when macOS asks (again after a herdr upgrade).
 
   No KeepAlive: a second `herdr server` exits at once with "already running", so launchd
-  would retry it forever whenever another server is up. bin/herdr-attach, which kitty runs
-  in every window, starts this agent again if it has stopped.
+  would retry it forever whenever another server is up. bin/herdr-attach starts this agent
+  again if it has stopped.
 -->
 <plist version="1.0">
 <dict>
