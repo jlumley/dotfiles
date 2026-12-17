@@ -19,7 +19,7 @@ theme:
 display:
   cacheMissMarker: true
 defaultThinkingLevel: auto
-hideThinkingBlock: false
+hideThinkingBlock: true
 steeringMode: one-at-a-time
 advisor:
   enabled: false
