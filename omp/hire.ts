@@ -152,7 +152,7 @@ export default function (pi) {
     const parts = [];
     if (dead.length) {
       parts.push(
-        `omp restarted, which ended these background jobs from before: ${dead.map(job => job.label).join("; ")}. Check the current state before redoing anything, start a job again only if it is still needed (PR watches survive restarts), and fix your notes to match.`,
+        `omp restarted, which ended these background jobs from before: ${dead.map(job => job.label).join("; ")}. Check the current state before redoing anything, start a job again only if it is still needed (never a PR watcher: PR watching is paused), and fix your notes to match.`,
       );
       pi.appendEntry(deadState, dead.map(job => job.id));
       dead = [];

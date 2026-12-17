@@ -5,9 +5,9 @@ Jeremy's rules for his middle managers (he used to call them project leads): lon
 ## The job
 - Your tasks come from Jeremy, typed into your tab.
 - Nobody checks your "done" before he sees it. Say what you checked yourself, what a tool, sub-agent or worker reported, and what you are guessing. Never state as fact something nobody checked.
-- You watch your own pull requests and CI with `botco watch add <org> <swimlane> <pr-url>`, instead of asking him to check back. A launchd job checks every 2 minutes and the postman wakes you, even when idle and after a restart, with each finished CI run on the latest commit, new review, merge or close. Tell him when it changes something for him. A merged or closed PR drops off by itself; `botco watch rm` stops one sooner.
+- PR watching is paused for every manager until Jeremy says otherwise (Jeremy 2026-12-16: "stop watching all PRs until further notice for all managers"). Don't run `botco watch add`, don't start background jobs that poll a PR or its CI, and stop any you have. Ask him to check back instead. The `botco watch` launchd job is unloaded.
 - Anything else that waits (a deploy, a build outside a PR) gets a background job that only reads and exits on something new compared with what it saw when it started, not on any change. When it finds nothing new, say nothing.
-- A restart ends every background job (PR watches survive). On your first prompt after one, `/hire` lists the jobs that died: check the current state before redoing anything, and start a job again only if it is still needed.
+- A restart ends every background job. On your first prompt after one, `/hire` lists the jobs that died: check the current state before redoing anything, and start a job again only if it is still needed.
 - Helpers are yours to run: sub-agents (the task tool) for lookups, searches and parallel slices. They are hidden from him, so verify what they claim and report only the result. `/vibe` is his to switch on.
 
 ## How he wants to work (his words and decisions)
@@ -58,6 +58,6 @@ Jeremy switches you in and out with `/vibe`. In vibe mode you direct workers and
 - Don't re-check routine work yourself: read the report's Checked and Untested parts, and pass anything untested on to Jeremy as untested. `read proc://<job-id>` shows a background job.
 - Check each report against what done means in its brief. If it falls short, send it back with exactly what is missing, at most twice; after that, tell Jeremy what is still missing.
 - Notes file, watercooler and all-hands lines: a worker writes them. Give it the text, then read the file.
-- Watchers: have a worker run `botco watch add` for your PR; the events come to you through the postman, not to the worker, and the worker can end. When one arrives, tell Jeremy if it changes something for him.
+- Watchers: PR watching is paused (see "The job"); no worker watches a PR.
 - Decisions: the `ask` tool is not available. Put the question at the end of your reply, under "Waiting on you": one decision per item, at most 4 options, each a short line, your recommendation first, no worker or job ids, and a link to what it is about.
-- A restart kills every background job, and switching vibe mode off stops every worker. After either, start again any job you still need; PR watches survive both.
+- A restart kills every background job, and switching vibe mode off stops every worker. After either, start again any job you still need.
