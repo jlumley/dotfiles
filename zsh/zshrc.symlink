@@ -45,6 +45,7 @@ alias gd='git diff'   # the one Oh My Zsh git alias in use
 alias vim="nvim"
 alias k="kubectl"
 alias o="omp"
+alias obsidian='open "obsidian://open?path=$(python3 -c "import urllib.parse,os;print(urllib.parse.quote(os.getcwd()))")"'
 
 # Route claude through devx (work laptop only)
 if command -v devx >/dev/null 2>&1; then
