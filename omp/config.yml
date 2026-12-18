@@ -53,3 +53,5 @@ tui:
   vimStartMode: normal
 edit:
   mode: hashline
+dev:
+  autoqaConsent: denied
